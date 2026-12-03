@@ -19,5 +19,5 @@
     "vi_api_client==7.2.1"
   ],
   "single_config_entry": true,
-  "version": "8.0.0"
+  "version": "8.0.1"
 }
