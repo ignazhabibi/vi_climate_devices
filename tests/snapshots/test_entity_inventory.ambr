@@ -86,7 +86,7 @@
     'binary_sensor.vitocal200a_systemcontroller_tcu_features_hems_active | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitocal200a_systemcontroller_tcu_features_solar_log_active | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitocal200a_systemcontroller_tcu_features_wireless_remote_controller_active | (auto-discovered) | enabled | diagnostic',
-    'climate.vitocal200a_systemcontroller_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.vitocal200a_systemcontroller_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.vitocal200a_systemcontroller_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.vitocal200a_systemcontroller_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
     'number.vitocal200a_systemcontroller_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
@@ -184,7 +184,7 @@
     'sensor.vitocal200a_systemcontroller_total_normal_pressure_delta | (auto-discovered) | enabled | class=pressure | unit=bar | {"state_class": "measurement"}',
     'switch.vitocal200a_systemcontroller_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.vitocal200a_systemcontroller_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.vitocal200a_systemcontroller_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1}',
+    'water_heater.vitocal200a_systemcontroller_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal200S]
@@ -199,8 +199,8 @@
     'binary_sensor.vitocal200s_heating_circuit_1_pump | circulation_pump_numbered | enabled | class=running',
     'binary_sensor.vitocal200s_heating_circuit_2_pump | circulation_pump_numbered | enabled | class=running',
     'binary_sensor.vitocal200s_holiday_mode | holiday | disabled',
-    'climate.vitocal200s_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 30.0, "min_temp": 10.0, "target_temp_step": 1.0}',
-    'climate.vitocal200s_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7}',
+    'climate.vitocal200s_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 30.0, "min_temp": 10.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
+    'climate.vitocal200s_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7, "temperature_unit": "°C"}',
     'number.vitocal200s_heating_circuit_1_curve_shift | heating_curve_shift_numbered | enabled | config | class=temperature_delta | unit=°C | {"max": 40.0, "min": -15.0, "mode": "box", "step": 1.0}',
     'number.vitocal200s_heating_circuit_1_curve_slope | heating_curve_slope_numbered | enabled | config | {"max": 3.5, "min": 0.0, "mode": "box", "step": 0.1}',
     'number.vitocal200s_heating_circuit_1_room_temperature_comfort | heating_circuit_program_comfort_temperature_numbered | enabled | config | class=temperature | unit=°C | {"max": 30.0, "min": 10.0, "mode": "box", "step": 1.0}',
@@ -301,7 +301,7 @@
     'binary_sensor.vitocal222s_secondary_heat_generator_active | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitocal222s_summer_eco_mode | summer_eco | disabled',
     'binary_sensor.vitocal222s_utility_lock | utility_lock | disabled',
-    'climate.vitocal222s_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.vitocal222s_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.vitocal222s_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.vitocal222s_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
     'number.vitocal222s_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
@@ -401,7 +401,7 @@
     'switch.vitocal222s_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.vitocal222s_last_schedule_phase_forced | forced_last_from_schedule | disabled | class=switch',
     'switch.vitocal222s_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.vitocal222s_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1}',
+    'water_heater.vitocal222s_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal250A-TwoCircuits]
@@ -458,8 +458,8 @@
     'binary_sensor.e3_vitocal_17_summer_eco_mode_heating_circuit_1 | summer_eco_numbered | disabled',
     'binary_sensor.e3_vitocal_17_summer_eco_mode_heating_circuit_2 | summer_eco_numbered | disabled',
     'binary_sensor.e3_vitocal_17_utility_lock | utility_lock | disabled',
-    'climate.e3_vitocal_17_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
-    'climate.e3_vitocal_17_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.e3_vitocal_17_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
+    'climate.e3_vitocal_17_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.e3_vitocal_17_dhw_hygiene_temperature | dhw_hygiene_temperature | enabled | config | class=temperature | unit=°C | {"max": 85.0, "min": 10.0, "mode": "box", "step": 1.0}',
     'number.e3_vitocal_17_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.e3_vitocal_17_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
@@ -606,7 +606,7 @@
     'switch.e3_vitocal_17_last_schedule_phase_forced_heating_circuit_1 | forced_last_from_schedule_numbered | disabled | class=switch',
     'switch.e3_vitocal_17_last_schedule_phase_forced_heating_circuit_2 | forced_last_from_schedule_numbered | disabled | class=switch',
     'switch.e3_vitocal_17_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.e3_vitocal_17_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1}',
+    'water_heater.e3_vitocal_17_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal250A]
@@ -652,7 +652,7 @@
     'binary_sensor.e3_vitocal_16_secondary_heat_generator_active | (auto-discovered) | disabled | diagnostic',
     'binary_sensor.e3_vitocal_16_summer_eco_mode | summer_eco | disabled',
     'binary_sensor.e3_vitocal_16_utility_lock | utility_lock | disabled',
-    'climate.e3_vitocal_16_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.e3_vitocal_16_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.e3_vitocal_16_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.e3_vitocal_16_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
     'number.e3_vitocal_16_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
@@ -770,7 +770,7 @@
     'switch.e3_vitocal_16_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.e3_vitocal_16_last_schedule_phase_forced | forced_last_from_schedule | disabled | class=switch',
     'switch.e3_vitocal_16_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.e3_vitocal_16_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1}',
+    'water_heater.e3_vitocal_16_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal252A]
@@ -808,7 +808,7 @@
     'binary_sensor.vitocal252a_secondary_heat_generator_active | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitocal252a_summer_eco_mode | summer_eco | disabled',
     'binary_sensor.vitocal252a_utility_lock | utility_lock | disabled',
-    'climate.vitocal252a_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.vitocal252a_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.vitocal252a_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.vitocal252a_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
     'number.vitocal252a_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
@@ -923,7 +923,7 @@
     'switch.vitocal252a_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.vitocal252a_last_schedule_phase_forced | forced_last_from_schedule | disabled | class=switch',
     'switch.vitocal252a_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.vitocal252a_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1}',
+    'water_heater.vitocal252a_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off", "performance"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal262A-T2H-R290]
@@ -993,7 +993,7 @@
     'switch.e3_vitocal_262_02_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.e3_vitocal_262_02_dhw_hygiene_active | (auto-discovered) | disabled | config',
     'switch.e3_vitocal_262_02_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.e3_vitocal_262_02_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off"], "target_temp_step": 1}',
+    'water_heater.e3_vitocal_262_02_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["eco", "off"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitocal300G-CU401B]
@@ -1009,7 +1009,7 @@
     'binary_sensor.cu401b_g_frost_protection | frost_protection | enabled | class=running',
     'binary_sensor.cu401b_g_heating_circuit_pump | circulation_pump | enabled | class=running',
     'binary_sensor.cu401b_g_holiday_mode | holiday | disabled',
-    'climate.cu401b_g_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 30.0, "min_temp": 10.0, "target_temp_step": 1.0}',
+    'climate.cu401b_g_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 30.0, "min_temp": 10.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.cu401b_g_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.cu401b_g_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.cu401b_g_dhw_target_temperature | dhw_target_temperature | enabled | config | class=temperature | unit=°C | {"max": 60.0, "min": 10.0, "mode": "box", "step": 1.0}',
@@ -1089,8 +1089,8 @@
     'binary_sensor.vitocal333g_with_vitovent300f_heating_rod_status_overall | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitocal333g_with_vitovent300f_holiday_mode | holiday | disabled',
     'binary_sensor.vitocal333g_with_vitovent300f_ventilation_quickmodes_holiday_active | (auto-discovered) | enabled | diagnostic',
-    'climate.vitocal333g_with_vitovent300f_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7}',
-    'climate.vitocal333g_with_vitovent300f_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7}',
+    'climate.vitocal333g_with_vitovent300f_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7, "temperature_unit": "°C"}',
+    'climate.vitocal333g_with_vitovent300f_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7, "temperature_unit": "°C"}',
     'fan.vitocal333g_with_vitovent300f_ventilation | ventilation | enabled | {"preset_modes": ["standard", "ventilation"]}',
     'number.vitocal333g_with_vitovent300f_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.vitocal333g_with_vitovent300f_dhw_hysteresis_switch_on | dhw_hysteresis_on | enabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
@@ -1288,7 +1288,7 @@
     'binary_sensor.vitodens100w_dhw_scald_protection_active | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitodens100w_dhw_status | (auto-discovered) | enabled | diagnostic',
     'binary_sensor.vitodens100w_frost_protection | frost_protection | enabled | class=running',
-    'climate.vitodens100w_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 80.0, "min_temp": 2.0, "target_temp_step": 1.0}',
+    'climate.vitodens100w_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 80.0, "min_temp": 2.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.vitodens100w_dhw_target_temperature | dhw_target_temperature | enabled | config | class=temperature | unit=°C | {"max": 60.0, "min": 10.0, "mode": "box", "step": 1.0}',
     'number.vitodens100w_room_temperature_normal | heating_circuit_program_normal_temperature | enabled | config | class=temperature | unit=°C | {"max": 80.0, "min": 2.0, "mode": "box", "step": 1.0}',
     'sensor.vitodens100w_boiler_pumps_internal_target | (auto-discovered) | enabled | diagnostic | unit=% | {"state_class": "measurement"}',
@@ -1326,7 +1326,7 @@
     'sensor.vitodens100w_internal_pumps_minimum_limit | (auto-discovered) | enabled | diagnostic | unit=% | {"state_class": "measurement"}',
     'sensor.vitodens100w_supply_pressure | supply_pressure | enabled | diagnostic | class=pressure | unit=bar | {"state_class": "measurement"}',
     'sensor.vitodens100w_tcu_wifi_strength | (auto-discovered) | enabled | diagnostic | {"state_class": "measurement"}',
-    'water_heater.vitodens100w_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1}',
+    'water_heater.vitodens100w_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitodens200W]
@@ -1346,7 +1346,7 @@
     'binary_sensor.vitodens200w_holiday_at_home_mode | holiday_at_home | disabled',
     'binary_sensor.vitodens200w_holiday_mode | holiday | disabled',
     'binary_sensor.vitodens200w_summer_eco_mode | summer_eco | disabled',
-    'climate.vitodens200w_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0}',
+    'climate.vitodens200w_heating_circuit | heating_circuit | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 37.0, "min_temp": 3.0, "target_temp_step": 1.0, "temperature_unit": "°C"}',
     'number.vitodens200w_dhw_hygiene_temperature | dhw_hygiene_temperature | enabled | config | class=temperature | unit=°C | {"max": 85.0, "min": 10.0, "mode": "box", "step": 1.0}',
     'number.vitodens200w_dhw_hysteresis | dhw_hysteresis | disabled | config | class=temperature_delta | unit=K | {"max": 10.0, "min": 1.0, "mode": "box", "step": 0.5}',
     'number.vitodens200w_dhw_hysteresis_switch_off | dhw_hysteresis_off | enabled | config | class=temperature_delta | unit=K | {"max": 2.5, "min": 0.0, "mode": "box", "step": 0.5}',
@@ -1509,7 +1509,7 @@
     'switch.vitodens200w_dhw_hygiene | dhw_hygiene | enabled | class=switch',
     'switch.vitodens200w_last_schedule_phase_forced | forced_last_from_schedule | disabled | class=switch',
     'switch.vitodens200w_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.vitodens200w_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1}',
+    'water_heater.vitodens200w_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitodens300W-B3HF-19]
@@ -1528,8 +1528,8 @@
     'binary_sensor.e3_vitodens_300_0419_heating_circuit_2_pump | circulation_pump_numbered | enabled | class=running',
     'binary_sensor.e3_vitodens_300_0419_holiday_at_home_mode | holiday_at_home | disabled',
     'binary_sensor.e3_vitodens_300_0419_holiday_mode | holiday | disabled',
-    'climate.e3_vitodens_300_0419_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7}',
-    'climate.e3_vitodens_300_0419_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7}',
+    'climate.e3_vitodens_300_0419_heating_circuit_1 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7, "temperature_unit": "°C"}',
+    'climate.e3_vitodens_300_0419_heating_circuit_2 | heating_circuit_numbered | enabled | {"hvac_modes": ["heat", "off"], "max_temp": 35, "min_temp": 7, "temperature_unit": "°C"}',
     'number.e3_vitodens_300_0419_dhw_target_temperature | dhw_target_temperature | enabled | config | class=temperature | unit=°C | {"max": 60.0, "min": 10.0, "mode": "box", "step": 1.0}',
     'number.e3_vitodens_300_0419_heating_circuit_1_curve_shift | heating_curve_shift_numbered | enabled | config | class=temperature_delta | unit=°C | {"max": 40.0, "min": -13.0, "mode": "box", "step": 1.0}',
     'number.e3_vitodens_300_0419_heating_circuit_1_curve_slope | heating_curve_slope_numbered | enabled | config | {"max": 3.5, "min": 0.2, "mode": "box", "step": 0.1}',
@@ -1580,7 +1580,7 @@
     'switch.e3_vitodens_300_0419_last_schedule_phase_forced_heating_circuit_1 | forced_last_from_schedule_numbered | disabled | class=switch',
     'switch.e3_vitodens_300_0419_last_schedule_phase_forced_heating_circuit_2 | forced_last_from_schedule_numbered | disabled | class=switch',
     'switch.e3_vitodens_300_0419_one_time_dhw_charge | dhw_one_time_charge | enabled | class=switch',
-    'water_heater.e3_vitodens_300_0419_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1}',
+    'water_heater.e3_vitodens_300_0419_dhw_water_heater | dhw_water_heater | enabled | {"max_temp": 60, "min_temp": 10, "operation_list": ["gas", "off"], "target_temp_step": 1, "temperature_unit": "°C"}',
   ])
 # ---
 # name: test_entity_inventory[Vitopure350]

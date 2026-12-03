@@ -46,7 +46,8 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         update_interval: timedelta | None = None,
     ) -> None:
         """Initialize the coordinator."""
-        super().__init__(
+        # Home Assistant's Undefined sentinel resolves as Unknown in Pyright.
+        super().__init__(  # pyright: ignore[reportUnknownMemberType]
             hass,
             _LOGGER,
             config_entry=entry,

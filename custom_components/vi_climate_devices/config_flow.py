@@ -123,7 +123,8 @@ class OAuth2FlowHandler(
     async def _async_finish_oauth(self, data: dict[str, JsonValue]) -> ConfigFlowResult:
         """Persist OAuth data only after API validation succeeds."""
         if self.source == SOURCE_REAUTH:
-            return self.async_update_reload_and_abort(
+            # Home Assistant's Undefined sentinel resolves as Unknown in Pyright.
+            return self.async_update_reload_and_abort(  # pyright: ignore[reportUnknownMemberType]
                 self._get_reauth_entry(),
                 data_updates=data,
             )

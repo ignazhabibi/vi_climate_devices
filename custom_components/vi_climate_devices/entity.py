@@ -344,9 +344,10 @@ class ViClimateFeatureEntity(ViClimateEntity):
         self._attr_unique_id = f"{self._unique_id_prefix}-{description.key}"
         # Auto-discovered features have no translation key, so derive a name.
         if not description.translation_key:
+            # Home Assistant's Undefined sentinel resolves as Unknown in Pyright.
             self._attr_name = (
                 description.name
-                if isinstance(description.name, str)
+                if isinstance(description.name, str)  # pyright: ignore[reportUnknownMemberType]
                 else beautify_name(feature_name)
             )
 
