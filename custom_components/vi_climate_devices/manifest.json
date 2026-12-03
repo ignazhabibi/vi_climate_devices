@@ -16,7 +16,7 @@
     "vi_api_client"
   ],
   "requirements": [
-    "vi_api_client==7.2.0"
+    "vi_api_client==7.2.1"
   ],
   "single_config_entry": true,
   "version": "8.0.0"
