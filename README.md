@@ -3,9 +3,12 @@
 [![Marketplace](https://img.shields.io/badge/Marketplace-available-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)
 
 Viessmann Climate Devices connects Home Assistant to compatible Viessmann
-heating systems through the official Viessmann IoT API. It uses OAuth 2.0 with
-PKCE and the Home Assistant Application Credentials framework; no Viessmann
-password is stored by the integration.
+heat pumps, gas boilers, ventilation units, air purifiers, and energy storage
+systems through the official Viessmann IoT API. It combines curated,
+translated Home Assistant entities with data-driven auto-discovery powered by
+[vi_api_client](https://github.com/ignazhabibi/vi_api_client). It uses OAuth
+2.0 with PKCE and the Home Assistant Application Credentials framework; no
+Viessmann password is stored by the integration.
 
 This is a custom integration available in the Home Assistant Marketplace. It
 is not affiliated with, maintained by, or supported by Viessmann or Home
@@ -17,16 +20,52 @@ Assistant.
 > Viessmann API, so their combined requests will likely exceed the API rate
 > limit. Remove or disable the official integration before using this one.
 
+## Why this integration
+
+Viessmann Climate Devices combines two layers so you get both a polished Home
+Assistant experience and broad device compatibility:
+
+- **Curated devices and entities**: Core features across heating, hot water,
+  ventilation, air purification, and energy storage are explicitly defined with
+  proper Home Assistant platforms (`climate`, `water_heater`, `fan`, `sensor`,
+  `binary_sensor`, `number`, `select`, `switch`), device classes, units, icons,
+  and English and German translations. When Viessmann deprecates and renames a
+  sensor feature, the integration resolves its successor transparently while
+  keeping the existing entity ID and history intact.
+- **Data-driven auto-discovery via `vi_api_client`**: Rather than hardcoding
+  every Viessmann model and API path, the underlying
+  [vi_api_client](https://github.com/ignazhabibi/vi_api_client) library parses
+  whatever features the Viessmann IoT API reports for your device into a
+  uniform flat feature model — complete with values, units, and write
+  constraints. Any readable or writable feature not already covered by a
+  curated entity (and not filtered out as internal noise or a duplicate) is
+  automatically exposed as a Home Assistant entity.
+- **Clean defaults on curated models, immediate support on new ones**: On
+  curated models, defined entities cover everyday use while remaining
+  auto-discovered fallback entities stay available (disabled by default) if you
+  need them. On other compatible models, matching curated entities apply
+  automatically and all remaining API features are auto-discovered and enabled
+  by default — so newer or less common devices work right away without waiting
+  for model-specific updates.
+- **Validated writes without boilerplate**: Because `vi_api_client` validates
+  values against the device's API constraints and fills in required companion
+  parameters automatically (for example, keeping heating-curve shift unchanged
+  when adjusting slope), both curated and auto-discovered controls write safely.
+
 ## Use cases
 
-- See heating-system and hot-water status alongside the rest of the home.
-- Control supported heating circuits, hot-water target temperature, operation
-  modes, heating curves, and selected device settings from Home Assistant.
+- See heating, hot-water, ventilation, air-quality, and energy-storage status
+  alongside the rest of the home.
+- Control supported heating and cooling circuits, hot-water target temperature,
+  ventilation modes and quick modes, battery control mode, heating curves, and
+  selected device settings from Home Assistant.
 - Create automations from normal Home Assistant entity states, such as reducing
-  a heating-circuit target when nobody is home or starting a one-time domestic
-  hot-water charge before guests arrive.
-- Track API-provided temperatures, pressures, energy values, SCOP values, and
-  compressor statistics in dashboards.
+  a heating-circuit target when nobody is home, starting a one-time domestic
+  hot-water charge before guests arrive, or boosting ventilation when indoor
+  air quality drops.
+- Track API-provided temperatures, pressures, energy and gas consumption, PV
+  production, battery charge and discharge totals, SCOP/SPF values, and
+  compressor statistics in Home Assistant dashboards and the Energy dashboard.
 
 ## Supported devices
 
@@ -35,9 +74,36 @@ by the official Viessmann IoT API. Actual entities depend on the device model,
 installed components, API subscription, and permissions granted to the OAuth
 application.
 
-The integration has been tested against a Viessmann Vitocal 250-A. Other
-Viessmann heat pumps and boilers may work when the API exposes compatible
-features, but are not yet individually verified.
+### Curated and tested devices
+
+The following models are curated and verified against real device fixtures.
+Their key features are backed by defined, translated entities, redundant
+internal features are filtered out, and remaining auto-discovered fallback
+entities are disabled by default to keep the device page clean:
+
+| Category | Device model | API model ID(s) |
+| --- | --- | --- |
+| Heat pump | Vitocal 250-A | `E3_Vitocal_16`, `E3_Vitocal_17` |
+| Domestic hot-water heat pump | Vitocal 262-A | `E3_Vitocal_262_02` |
+| Brine/water heat pump | Vitocal 300-G (CU401B) | `CU401B_G` |
+| Gas condensing boiler | Vitodens 300-W | `E3_Vitodens_300_0419` |
+| Ventilation unit | Vitoair FS 300E | `E3_ViAir_300F_13` |
+| Air purifier | Vitopure 350 | `E3_VitoPure` |
+| Energy storage system | Vitocharge Evolution 08 | `E3_VitoCharge_Evolution_08` |
+
+### Other compatible devices
+
+Other Viessmann heat pumps, boilers, ventilation units, and energy storage
+systems work out of the box whenever the API exposes compatible features:
+matching curated entities are created automatically, and any remaining features
+are exposed through data-driven auto-discovery (enabled by default so you can
+decide which entities to keep).
+
+Additional models — including Vitocal 200-A, 200-S, 222-S, 252-A, and 333-G,
+Vitodens 100-W and 200-W, Vitovent 300-F, and Vitocharge 03 — are also covered
+by automated fixture tests, though not yet individually curated to the same
+level as the models above. If you would like your device model to be curated as
+well, see [Contribute a device fixture](#contribute-a-device-fixture).
 
 The following are not represented as Home Assistant devices:
 
@@ -50,7 +116,7 @@ The following are not represented as Home Assistant devices:
 
 Before configuring the integration, you need:
 
-1. A Viessmann account with the heating system linked to it and access to at
+1. A Viessmann account with your Viessmann device linked to it and access to at
    least one installation in the Viessmann API.
 2. A [Viessmann Developer Portal account](https://developer.viessmann-climatesolutions.com/start.html).
 3. An OAuth application in the Developer Portal:
@@ -124,23 +190,23 @@ account, not that setup failed.
 
 | Platform | Functionality |
 | --- | --- |
-| `binary_sensor` | Operating states such as compressor, burner, pump, defrosting, frost-protection, and hot-water heating status; utility lock and grid power limitation (disabled by default) |
+| `binary_sensor` | Operating states such as compressor, burner, pump, defrosting, active cooling, frost-protection, filter-change, and hot-water heating/charging status; utility lock and grid power limitation (disabled by default) |
 | `climate` | Heating and cooling circuit target temperature and HVAC mode; the active program is available as the `active_program` attribute |
-| `fan` | Ventilation devices: operating mode as preset, fixed level as speed, and standby as off, where the device reports them |
-| `number` | Heating-curve values, temperature limits, hot-water target temperature, and selected configuration values |
-| `select` | Other writable options exposed by the API; heating-circuit, hot-water, and ventilation modes are set through `climate`, `water_heater`, and `fan` |
-| `sensor` | Temperatures, pressure, humidity, flow, energy, gas consumption, power, SCOP, diagnostic statistics, and the heat pump state and heating rod stage from the active status messages |
-| `switch` | One-time domestic hot-water charge, hygiene function, heating-circuit comfort, eco, and forced-schedule programs and ventilation quick modes (disabled by default), and supported boolean controls |
+| `fan` | Ventilation and air-purification devices: operating mode as preset, fixed level as speed, and standby as off, where the device reports them |
+| `number` | Heating-curve values, temperature limits, hot-water target temperature, ventilation quick-mode runtimes, and selected configuration values |
+| `select` | Battery control mode (with translated options) and other writable options exposed by the API; heating-circuit, hot-water, and ventilation modes are set through `climate`, `water_heater`, and `fan` |
+| `sensor` | Temperatures, pressure, humidity, air volume flow, air quality (PM1–PM10, VOC, AQI), energy, gas consumption, power, PV production and strings, battery state of charge, SCOP/SPF, diagnostic statistics, and the heat pump state and heating rod stage from the active status messages |
+| `switch` | One-time domestic hot-water charge, hygiene function, ventilation quick modes, heating-circuit comfort, eco, and forced-schedule programs (disabled by default), and supported boolean controls |
 | `water_heater` | Domestic hot-water target temperature and operation mode |
 
 Entities use appropriate device classes and are grouped under their Viessmann
 device. Heating-circuit and component numbers (for example "Heating Circuit 2"
 or "Fan 2 Speed") appear only when a device has more than one of them, and
 count from 1 like the Viessmann app. Less commonly useful auto-discovered
-features may be disabled by default on tested device models; they can be
-enabled from the entity settings.
-Unknown auto-discovered features use concise English names derived from their
-Viessmann API feature paths.
+features are disabled by default on curated device models (and enabled by
+default on other models); they can be enabled or disabled from the entity
+settings. Unknown auto-discovered features use concise English names derived
+from their Viessmann API feature paths.
 
 On heat pumps, the heat pump state (off, pre-run, heating, cooling, defrost
 preparation, defrosting, post-run) and the heating rod stage are read from the
