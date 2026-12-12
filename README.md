@@ -132,41 +132,35 @@ placeholder such as `123` when Home Assistant asks for it.
 
 ## Installation
 
-### Marketplace installation
+### Marketplace (recommended)
 
 [![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ignazhabibi&repository=vi_climate_devices&category=integration)
 
-1. Select the button above, or go to **Settings** > **Marketplace** and search
-   for **Viessmann Climate Devices**.
-2. Install the integration.
-3. Restart Home Assistant when the Marketplace asks you to.
+1. Select the button above, or go to **Settings › Marketplace**, search for
+   **Viessmann Climate Devices**, and choose **Install**.
+2. Restart Home Assistant when prompted.
 
-The Marketplace is part of Home Assistant 2026.11 and newer and is available
-to administrators. Browsing and installing do not require a GitHub
-account.
+The Marketplace is built into Home Assistant 2026.11 and newer (available to
+administrators, no GitHub account required).
 
 ### Manual installation
 
-1. Download the desired release from the
-   [project releases](https://github.com/ignazhabibi/vi_climate_devices/releases).
-2. Copy `custom_components/vi_climate_devices` into your Home Assistant
-   configuration directory under `custom_components/`.
+1. Download `vi_climate_devices.zip` from the
+   [latest release](https://github.com/ignazhabibi/vi_climate_devices/releases).
+2. Extract its contents into `custom_components/vi_climate_devices/` in your
+   Home Assistant configuration directory.
 3. Restart Home Assistant.
-
-### Pre-releases
-
-If a pre-release is available, turn on the **Pre-release** switch of this
-repository in the Marketplace before installing it. Pre-releases are intended
-for testing before a stable release.
 
 ## Configuration
 
-1. In Home Assistant, go to **Settings** > **Devices & services**.
-2. Select **Add integration** and choose **Viessmann Climate Devices**.
-3. When prompted, create or select an Application Credential using the Client
+[![Open your Home Assistant instance and start setting up Viessmann Climate Devices.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=vi_climate_devices)
+
+1. Select the button above, or go to **Settings › Devices & services › Add
+   integration › Viessmann Climate Devices**.
+2. When prompted, create or select an Application Credential using the Client
    ID from the Viessmann Developer Portal and a non-empty placeholder Client
    Secret.
-4. Complete the Viessmann OAuth login and grant the requested access.
+3. Complete the Viessmann OAuth login and grant the requested access.
 
 Home Assistant verifies API access before saving the OAuth token. The account
 must have access to at least one Viessmann installation. If validation cannot
@@ -349,8 +343,8 @@ Never include OAuth tokens, client credentials, or personal account data.
 
 ### Download diagnostics
 
-From **Settings** > **Devices & services**, open the Viessmann Climate Devices
-integration, select the three-dot menu, then choose **Download diagnostics**.
+From **Settings › Devices & services**, open the Viessmann Climate Devices
+integration, select the three-dot menu (⋮), then choose **Download diagnostics**.
 The file contains the cached device model, status, feature states, and available
 control constraints. Installation, gateway, and device identifiers are replaced
 with document-local labels. Secrets, address data, numeric identifiers such as
@@ -361,20 +355,31 @@ file before sharing it.
 ### Contribute a device fixture
 
 Support for a new device model starts with a fixture of its API features. To
-contribute one, open the device from **Settings** > **Devices & services** >
-**Devices**, select the three-dot menu, then choose **Download diagnostics**.
+contribute one, open the device from **Settings › Devices & services ›
+Devices**, select the three-dot menu (⋮), then choose **Download diagnostics**.
 The file contains the device's raw API features, read fresh from the API and
 anonymized by `vi_api_client`. Look through the file before sharing it, because
 free text such as circuit names is not masked, then attach it to an issue in the
 [vi_api_client repository](https://github.com/ignazhabibi/vi_api_client/issues).
 
+## Testing a pre-release
+
+Pre-releases, such as `v8.1.0-beta.1`, are for testing before a stable release.
+In the Marketplace, open **Viessmann Climate Devices**, open its menu (⋮), and
+choose **Include pre-releases**. The newest pre-release is then offered as an
+update; **Install another version** in the same menu picks a specific one.
+Restart Home Assistant afterwards. **Exclude pre-releases** in that menu
+returns to stable versions: an installed pre-release stays until a newer stable
+version is out. To go back to an earlier version, restoring a backup is the
+safer way.
+
 ## Removing the integration
 
 To remove an integration entry:
 
-1. Go to **Settings** > **Devices & services**.
+1. Go to **Settings › Devices & services**.
 2. Select **Viessmann Climate Devices**.
-3. Select the three-dot menu on the integration entry, then **Delete**.
+3. Select the three-dot menu (⋮) on the integration entry, then **Delete**.
 4. Confirm the deletion.
 
 This removes the integration entry and its entities from Home Assistant. To
