@@ -2,5 +2,7 @@
     "name": "Viessmann Climate Devices",
     "render_readme": true,
     "homeassistant": "2026.11.0",
-    "country": "DE"
+    "country": "DE",
+    "zip_release": true,
+    "filename": "vi_climate_devices.zip"
 }

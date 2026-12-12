@@ -1,5 +1,6 @@
 # Viessmann Climate Devices
 
+[![Release](https://img.shields.io/github/v/release/ignazhabibi/vi_climate_devices)](https://github.com/ignazhabibi/vi_climate_devices/releases)
 [![Marketplace](https://img.shields.io/badge/Marketplace-available-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)
 
 Viessmann Climate Devices connects Home Assistant to compatible Viessmann
