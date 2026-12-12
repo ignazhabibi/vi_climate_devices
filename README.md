@@ -1,7 +1,9 @@
 # Viessmann Climate Devices
 
+<!-- ha-marketplace:exclude-start -->
 [![Release](https://img.shields.io/github/v/release/ignazhabibi/vi_climate_devices)](https://github.com/ignazhabibi/vi_climate_devices/releases)
 [![Marketplace](https://img.shields.io/badge/Marketplace-available-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)
+<!-- ha-marketplace:exclude-end -->
 
 Viessmann Climate Devices connects Home Assistant to compatible Viessmann
 heat pumps, gas boilers, ventilation units, air purifiers, and energy storage
@@ -130,6 +132,7 @@ The OAuth flow uses PKCE. Home Assistant requires the Client Secret field to
 be non-empty, but the integration does not send it to Viessmann. Enter a
 placeholder such as `123` when Home Assistant asks for it.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (recommended)
@@ -150,6 +153,7 @@ administrators, no GitHub account required).
 2. Extract its contents into `custom_components/vi_climate_devices/` in your
    Home Assistant configuration directory.
 3. Restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
@@ -388,6 +392,7 @@ Developer Portal. To uninstall the custom integration, remove it in the
 Marketplace (or delete `custom_components/vi_climate_devices` after removing
 all entries) and restart Home Assistant.
 
+<!-- ha-marketplace:exclude-start -->
 ## Development
 
 ### Development setup
@@ -430,3 +435,4 @@ MIT License — see [LICENSE](LICENSE).
 ## Acknowledgments
 
 - Built on [vi_api_client](https://github.com/ignazhabibi/vi_api_client)
+<!-- ha-marketplace:exclude-end -->
