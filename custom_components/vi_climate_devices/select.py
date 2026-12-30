@@ -6,6 +6,7 @@ from homeassistant.components.select import SelectEntity, SelectEntityDescriptio
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from vi_api_client import Feature
 
 from . import ViClimateDevicesConfigEntry
 from .const import IGNORED_FEATURES, TESTED_DEVICES
@@ -18,7 +19,12 @@ from .exceptions import (
     ExceptionTranslationKey,
     home_assistant_error,
 )
-from .utils import api_value_to_option_key, beautify_name, is_feature_ignored
+from .utils import (
+    api_value_to_option_key,
+    beautify_name,
+    is_feature_boolean_like,
+    is_feature_ignored,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -51,6 +57,23 @@ async def async_setup_entry(
     )
 
 
+def _extract_select_options(feature: Feature | None) -> list[str]:
+    """Return normalized string API options from a feature's constraints."""
+    if not feature or not feature.constraints or not feature.constraints.options:
+        return []
+
+    # Options can be Dict[value, label] or List[value]; normalize to strings.
+    normalized_opts: list[str] = []
+    for opt in feature.constraints.options:
+        if isinstance(opt, dict):
+            option_value = opt.get("value")
+            if isinstance(option_value, str):
+                normalized_opts.append(option_value)
+        elif isinstance(opt, str):
+            normalized_opts.append(opt)
+    return normalized_opts
+
+
 def _discover_selects(
     coordinator: ViClimateDataUpdateCoordinator,
 ) -> list[ViClimateSelect]:
@@ -79,9 +102,11 @@ def _discover_selects(
                     continue
 
                 # Automatic Discovery. Heating circuit and DHW modes are set
-                # through the climate and water heater entities only.
-                # Control must exist and have enum options
-                if feature.constraints and feature.constraints.options is not None:
+                # through the climate and water heater entities only, and
+                # boolean-like controls belong to the switch platform.
+                if not is_feature_boolean_like(
+                    feature.value
+                ) and _extract_select_options(feature):
                     description = SelectEntityDescription(
                         key=feature.name,
                         name=beautify_name(feature.name),
@@ -135,20 +160,10 @@ class ViClimateSelect(ViClimateFeatureEntity, SelectEntity):  # pyright: ignore[
 
     def _get_api_values_by_option(self) -> dict[str, str]:
         """Return the current mapping from HA options to raw API values."""
-        feature = self.feature_data
-        if not feature or not feature.constraints or not feature.constraints.options:
-            return {}
-
-        # Options can be Dict[value, label] or List[value]; normalize to strings.
-        normalized_opts: list[str] = []
-        for opt in feature.constraints.options:
-            if isinstance(opt, dict):
-                option_value = opt.get("value")
-                if isinstance(option_value, str):
-                    normalized_opts.append(option_value)
-            elif isinstance(opt, str):
-                normalized_opts.append(opt)
-        return {self._to_option(api_value): api_value for api_value in normalized_opts}
+        return {
+            self._to_option(api_value): api_value
+            for api_value in _extract_select_options(self.feature_data)
+        }
 
     @property
     def options(self) -> list[str]:  # pyright: ignore[reportIncompatibleVariableOverride]

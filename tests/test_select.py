@@ -402,3 +402,46 @@ async def test_select_updates_options_and_api_mapping_dynamically() -> None:
     coordinator.async_set_feature.assert_awaited_once_with(
         "device", SELECT_FEATURE, "newControlMode"
     )
+
+
+@pytest.mark.asyncio
+async def test_auto_discovered_select_skips_empty_options_and_boolean_controls() -> (
+    None
+):
+    """Skip empty option lists and boolean-like controls owned by switch."""
+    # Arrange: Build a device with empty-options, boolean-like, and valid select features.
+    device = (
+        await FixtureViClient(SELECT_FIXTURE).get_full_installation_status("99999")
+    )[0]
+    base_feature = device.get_feature(SELECT_FEATURE)
+    assert base_feature is not None
+    features = [
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.emptyOptions",
+            value="none",
+            constraints=FeatureConstraints(options=()),
+        ),
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.booleanControl",
+            value="on",
+            constraints=FeatureConstraints(options=("on", "off")),
+        ),
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.modeControl",
+            value="auto",
+            constraints=FeatureConstraints(options=("auto", "manual")),
+        ),
+    ]
+    custom_device = dataclasses.replace(device, features=features)
+
+    # Act: Run select discovery.
+    keys = [
+        entity.entity_description.key
+        for entity in _discover_selects(MagicMock(data={"device": custom_device}))
+    ]
+
+    # Assert: Only the real multi-option non-boolean control becomes a select.
+    assert keys == ["heating.custom.modeControl"]

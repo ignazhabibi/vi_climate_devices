@@ -13,15 +13,23 @@ from custom_components.vi_climate_devices.binary_sensor import (
     BINARY_SENSOR_TYPES,
     STATUS_BINARY_SENSOR_TYPES,
 )
+from custom_components.vi_climate_devices.climate import ViClimate
 from custom_components.vi_climate_devices.exceptions import ExceptionTranslationKey
+from custom_components.vi_climate_devices.fan import ViClimateFan
 from custom_components.vi_climate_devices.number import NUMBER_TEMPLATES, NUMBER_TYPES
+from custom_components.vi_climate_devices.select import SELECT_TYPES
 from custom_components.vi_climate_devices.sensor import (
     ACTIVE_PROGRAM_OPTIONS,
+    BATTERY_OPERATION_STATE_OPTIONS,
+    BYPASS_MODE_OPTIONS,
     NOISE_REDUCTION_OPTIONS,
+    PV_STATUS_OPTIONS,
     SENSOR_TEMPLATES,
     SENSOR_TYPES,
     STATUS_SENSOR_TYPES,
     VALVE_POSITION_OPTIONS,
+    VENTILATION_LEVEL_OPTIONS,
+    VENTILATION_REASON_OPTIONS,
 )
 from custom_components.vi_climate_devices.status_messages import (
     HEAT_PUMP_STATE_OPTIONS,
@@ -68,6 +76,21 @@ def get_entity_definitions(platform):
 
     elif platform == "switch":
         descriptions.extend(SWITCH_TYPES.values())
+
+    elif platform == "select":
+        descriptions.extend(SELECT_TYPES.values())
+
+    elif platform == "fan":
+        mock_coordinator = MagicMock()
+        mock_coordinator.data = {"test_key": MagicMock()}
+        entity = ViClimateFan(mock_coordinator, "test_key")
+        descriptions.append(SimpleNamespace(translation_key=entity.translation_key))
+
+    elif platform == "climate":
+        mock_coordinator = MagicMock()
+        mock_coordinator.data = {"test_key": MagicMock(features=[])}
+        entity = ViClimate(mock_coordinator, "test_key", "0")
+        descriptions.append(SimpleNamespace(translation_key=entity.translation_key))
 
     elif platform == "water_heater":
         # Arrange: Instantiate entity with mocks to read the REAL translation_key property
@@ -140,7 +163,16 @@ def translations():
 
 @pytest.mark.parametrize(
     "platform",
-    ["sensor", "binary_sensor", "number", "switch", "water_heater"],
+    [
+        "sensor",
+        "binary_sensor",
+        "number",
+        "switch",
+        "select",
+        "fan",
+        "climate",
+        "water_heater",
+    ],
 )
 def test_entity_has_translation_key(platform):
     """Verify that every entity description has a translation_key set."""
@@ -158,7 +190,16 @@ def test_entity_has_translation_key(platform):
 
 @pytest.mark.parametrize(
     "platform",
-    ["sensor", "binary_sensor", "number", "switch", "water_heater"],
+    [
+        "sensor",
+        "binary_sensor",
+        "number",
+        "switch",
+        "select",
+        "fan",
+        "climate",
+        "water_heater",
+    ],
 )
 def test_translation_keys_exist(platform, translations):
     """Verify that all used translation keys exist in translation files."""
@@ -300,6 +341,11 @@ def test_config_flow_abort_reasons_exist_in_all_maintained_translations(
         ("valve_position", VALVE_POSITION_OPTIONS),
         ("heat_pump_state", HEAT_PUMP_STATE_OPTIONS),
         ("heating_rod_stage", HEATING_ROD_STAGE_OPTIONS),
+        ("battery_operation_state", BATTERY_OPERATION_STATE_OPTIONS),
+        ("pv_status", PV_STATUS_OPTIONS),
+        ("ventilation_reason", VENTILATION_REASON_OPTIONS),
+        ("bypass_mode", BYPASS_MODE_OPTIONS),
+        ("ventilation_level", VENTILATION_LEVEL_OPTIONS),
     ],
 )
 def test_enum_sensor_states_are_translated(translations, translation_key, options):
@@ -340,3 +386,31 @@ def test_numbered_names_have_a_plain_variant(translations):
 def test_english_translation_matches_strings(translations):
     """Keep translations/en.json identical to the strings.json source."""
     assert translations["en"] == translations["strings"]
+
+
+def test_program_temperature_numbers_have_icons_and_translations(translations) -> None:
+    """Every concrete heating circuit program temperature number has an icon."""
+    programs = (
+        "comfort",
+        "comfort_cooling",
+        "comfort_heating",
+        "normal",
+        "normal_cooling",
+        "normal_heating",
+        "reduced",
+        "reduced_cooling",
+        "reduced_heating",
+        "eco",
+        "eco_cooling",
+        "eco_heating",
+    )
+    number_icons = translations["icons"]["entity"]["number"]
+    for program in programs:
+        for suffix in ("", "_numbered"):
+            key = f"heating_circuit_program_{program}_temperature{suffix}"
+            assert number_icons.get(key) == {"default": "mdi:thermometer"}, key
+            for source_name in ("strings", "en", "de"):
+                assert key in translations[source_name]["entity"]["number"], (
+                    source_name,
+                    key,
+                )

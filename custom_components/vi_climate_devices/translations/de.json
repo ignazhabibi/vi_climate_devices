@@ -5,7 +5,7 @@
     "config": {
         "step": {
             "user": {
-                "title": "Verbinde mit Viessmann CLimate Devices",
+                "title": "Verbinde mit Viessmann Climate Devices",
                 "description": "Klicke auf den Link unten, um dich bei Viessmann anzumelden."
             },
             "reauth_confirm": {
