@@ -39,6 +39,7 @@ from custom_components.vi_climate_devices.const import DOMAIN
 from custom_components.vi_climate_devices.coordinator import (
     INVENTORY_INTERVAL,
     INVENTORY_RETRY_INTERVAL,
+    RATE_LIMIT_FALLBACK_RETRY_AFTER,
     ViClimateDataUpdateCoordinator,
 )
 from custom_components.vi_climate_devices.number import ViClimateNumber
@@ -358,14 +359,22 @@ async def test_data_coordinator_discovers_devices_and_filters_ignored_ids(
     hass: HomeAssistant, mock_client
 ) -> None:
     """Test discovery keeps regular devices and drops configured ignored device ids."""
-    # Arrange: Return one real device and one ignored gateway pseudo-device.
+    # Arrange: Return a real device alongside ignored devices on the same and another gateway.
     active_device = _build_device(device_id="device-0", gateway_serial="gw-main")
-    ignored_device = _build_device(
+    shared_gateway_ignored = _build_device(
+        device_id="RoomControl-1",
+        gateway_serial="gw-main",
+        model_id="RoomControl",
+    )
+    separate_gateway_ignored = _build_device(
         device_id="gateway",
         gateway_serial="gw-ignored",
         model_id="Gateway",
     )
-    _stub_inventory(mock_client, [active_device, ignored_device])
+    _stub_inventory(
+        mock_client,
+        [active_device, shared_gateway_ignored, separate_gateway_ignored],
+    )
     mock_client.get_full_installation_status = AsyncMock()
     mock_client.refresh_device = AsyncMock()
     mock_client.refresh_gateway_devices = AsyncMock(
@@ -376,9 +385,10 @@ async def test_data_coordinator_discovers_devices_and_filters_ignored_ids(
     # Act: Run the first coordinator refresh with discovery enabled.
     result = await coordinator._async_update_data()
 
-    # Assert: Only the real device survives discovery without per-device feature fetches.
+    # Assert: Only the real device is retained and requested in gateway polling.
     assert result == {"gw-main_device-0": active_device}
     assert coordinator._known_devices == [active_device]
+    mock_client.refresh_gateway_devices.assert_awaited_once_with([active_device])
     mock_client.get_full_installation_status.assert_not_awaited()
     mock_client.refresh_device.assert_not_awaited()
 
@@ -1300,7 +1310,11 @@ async def test_empty_inventory_waits_for_daily_interval_instead_of_polling_disco
         pytest.param(600.0, 600.0, id="honors-longer-retry-after"),
         pytest.param(5.0, 90.0, id="clamps-short-retry-after-to-poll-interval"),
         pytest.param(0.0, 90.0, id="clamps-zero-retry-after-to-poll-interval"),
-        pytest.param(None, None, id="preserves-missing-retry-after"),
+        pytest.param(
+            None,
+            RATE_LIMIT_FALLBACK_RETRY_AFTER.total_seconds(),
+            id="uses-fallback-when-retry-after-missing",
+        ),
     ],
 )
 async def test_gateway_rate_limit_stops_remaining_gateways_and_forwards_retry_after(

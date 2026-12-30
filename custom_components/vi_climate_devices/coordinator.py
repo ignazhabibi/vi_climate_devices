@@ -33,6 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 
 INVENTORY_INTERVAL = timedelta(hours=24)
 INVENTORY_RETRY_INTERVAL = timedelta(hours=1)
+RATE_LIMIT_FALLBACK_RETRY_AFTER = timedelta(minutes=5)
 
 
 def device_key(device: Device) -> str:
@@ -67,16 +68,19 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._device_log_numbers: dict[str, int] = {}
         self._refresh_write_lock = asyncio.Lock()
 
-    def _rate_limit_retry_after(self, err: ViRateLimitError) -> float | None:
-        """Return a polling delay honoring Retry-After without speeding up polls."""
-        if err.retry_after is None:
-            return None
+    def _rate_limit_retry_after(self, err: ViRateLimitError) -> float:
+        """Return a polling delay honoring Retry-After or a conservative fallback."""
         min_interval = (
             self.update_interval.total_seconds()
             if self.update_interval is not None
             else 0.0
         )
-        return max(err.retry_after, min_interval)
+        requested_delay = (
+            err.retry_after
+            if err.retry_after is not None
+            else RATE_LIMIT_FALLBACK_RETRY_AFTER.total_seconds()
+        )
+        return max(requested_delay, min_interval)
 
     def is_device_available(self, device_key: str) -> bool:
         """Return whether the most recent refresh succeeded for a device."""
@@ -217,7 +221,10 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         """Return every non-ignored device in a complete account inventory.
 
         Lists devices without reading their features so ignored devices incur
-        no feature requests and device outages stay isolated during polling.
+        no dedicated per-device feature requests and device outages stay
+        isolated during polling. When an ignored device shares a gateway with
+        a polled device, gateway-wide refreshes still receive the gateway
+        response and drop non-requested devices client-side.
 
         Raises:
             UpdateFailed: If the inventory cannot be completed.
