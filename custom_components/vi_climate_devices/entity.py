@@ -377,27 +377,37 @@ def async_setup_dynamic_entities(  # noqa: PLR0913, PLR0917
 
     def add_new_entities() -> None:
         """Add only entities that have not been created by this platform."""
-        registry = er.async_get(hass)
-        registry_unique_ids = {
-            entity.unique_id
-            for entity in registry.entities.values()
-            if entity.config_entry_id == entry.entry_id
-        }
-        added_unique_ids.intersection_update(registry_unique_ids)
         entities = [
             entity
             for entity in discover_entities()
             if entity.unique_id is not None and entity.unique_id not in added_unique_ids
         ]
+        if not entities:
+            return
         new_unique_ids = sorted(
             entity.unique_id for entity in entities if entity.unique_id is not None
         )
         added_unique_ids.update(new_unique_ids)
-        _remove_superseded_entries(registry, entry, new_unique_ids, superseded_domains)
+        _remove_superseded_entries(
+            er.async_get(hass), entry, new_unique_ids, superseded_domains
+        )
         async_add_entities(entities)
+
+    def forget_removed_device(unique_id_prefix: str) -> None:
+        """Allow re-adding entities if a removed device returns in a later inventory."""
+        added_unique_ids.difference_update(
+            {
+                unique_id
+                for unique_id in added_unique_ids
+                if unique_id.startswith(unique_id_prefix)
+            }
+        )
 
     add_new_entities()
     entry.async_on_unload(coordinator.async_add_listener(add_new_entities))
+    entry.async_on_unload(
+        coordinator.async_add_device_removed_listener(forget_removed_device)
+    )
 
 
 def _remove_superseded_entries(
