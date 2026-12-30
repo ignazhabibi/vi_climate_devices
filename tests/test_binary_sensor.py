@@ -1,6 +1,7 @@
 """Tests for the Viessmann Heat binary sensor platform."""
 
 import dataclasses
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -216,6 +217,109 @@ async def test_binary_sensor_feature_discovered_after_setup_is_added_once(
     assert entries[0].disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
     # Cleanup: Unload the integration to stop the coordinator listener.
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_enabled_dynamic_entity_does_not_race_across_consecutive_updates(
+    hass: HomeAssistant, mock_client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two consecutive updates before registration finish add an enabled entity once."""
+    # Arrange: Set up the integration before the device reports the solar pump.
+    entry = MockConfigEntry(domain=DOMAIN, data={"client_id": "123", "token": "x"})
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    device_key, device = next(iter(coordinator.data.items()))
+    solar_pump = Feature(
+        name="heating.solar.pumps.circuit.status",
+        value="on",
+        unit=None,
+        is_enabled=True,
+        is_ready=True,
+    )
+    coordinator.data = {
+        device_key: dataclasses.replace(device, features=[*device.features, solar_pump])
+    }
+
+    # Act: Fire two synchronous listener updates before the event loop registers it.
+    with caplog.at_level(logging.ERROR):
+        coordinator.async_update_listeners()
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+
+    # Assert: The enabled entity is registered once without duplicate unique-ID errors.
+    assert not any(
+        "does not generate unique IDs" in rec.message for rec in caplog.records
+    )
+    registry = er.async_get(hass)
+    unique_id = f"{device.gateway_serial}-{device.id}-{solar_pump.name}"
+    entity_id = registry.async_get_entity_id("binary_sensor", DOMAIN, unique_id)
+    assert entity_id is not None
+    assert hass.states.get(entity_id) is not None
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_user_deleted_entity_is_not_recreated_on_next_update(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Deleting a registry entity does not cause the next coordinator update to re-add it."""
+    # Arrange: Set up the integration and locate a disabled binary sensor entry.
+    entry = MockConfigEntry(domain=DOMAIN, data={"client_id": "123", "token": "x"})
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    entity_id = "binary_sensor.e3_vitocal_16_dhw_status"
+    assert registry.async_get(entity_id) is not None
+
+    # Act: Delete the entity from the registry and publish a subsequent refresh.
+    registry.async_remove(entity_id)
+    entry.runtime_data.async_update_listeners()
+    await hass.async_block_till_done()
+
+    # Assert: The deleted entity stays absent while the entry remains loaded.
+    assert registry.async_get(entity_id) is None
+
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

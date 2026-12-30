@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -66,7 +67,53 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._inventory_retry_at: datetime | None = None
         self._failed_device_keys: set[str] = set()
         self._device_log_numbers: dict[str, int] = {}
+        self._device_removed_listeners: list[Callable[[str], None]] = []
         self._refresh_write_lock = asyncio.Lock()
+
+    def async_add_device_removed_listener(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Register a callback invoked with the unique-ID prefix of a removed device."""
+        self._device_removed_listeners.append(listener)
+
+        def remove_listener() -> None:
+            if listener in self._device_removed_listeners:
+                self._device_removed_listeners.remove(listener)
+
+        return remove_listener
+
+    async def async_remove_devices(self, identifiers: set[tuple[str, str]]) -> None:
+        """Remove confirmed-absent devices from retained coordinator state."""
+        async with self._refresh_write_lock:
+            removed_keys: set[str] = set()
+            retained_devices: list[Device] = []
+            for device in self._known_devices:
+                if (DOMAIN, f"{device.gateway_serial}-{device.id}") in identifiers:
+                    removed_keys.add(device_key(device))
+                else:
+                    retained_devices.append(device)
+            self._known_devices = retained_devices
+
+            if self.data:
+                self.data = {
+                    key: device
+                    for key, device in self.data.items()
+                    if (DOMAIN, f"{device.gateway_serial}-{device.id}")
+                    not in identifiers
+                }
+
+            self._failed_device_keys.difference_update(removed_keys)
+            for key in removed_keys:
+                self._device_log_numbers.pop(key, None)
+
+        removed_prefixes = [
+            f"{identifier}-"
+            for domain, identifier in sorted(identifiers)
+            if domain == DOMAIN
+        ]
+        for prefix in removed_prefixes:
+            for listener in tuple(self._device_removed_listeners):
+                listener(prefix)
 
     def _rate_limit_retry_after(self, err: ViRateLimitError) -> float:
         """Return a polling delay honoring Retry-After or a conservative fallback."""

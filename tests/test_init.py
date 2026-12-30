@@ -1,5 +1,6 @@
 """Tests for integration setup, unload, and auth bridge behavior."""
 
+import dataclasses
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,13 +15,24 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
 )
-from homeassistant.helpers import config_entry_oauth2_flow, device_registry as dr
+from homeassistant.helpers import (
+    config_entry_oauth2_flow,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
-from vi_api_client import Device, FixtureViClient, ViAuthError
+from vi_api_client import (
+    Device,
+    FixtureViClient,
+    Gateway,
+    GatewayDeviceRefreshResult,
+    Installation,
+    ViAuthError,
+)
 
 from custom_components.vi_climate_devices import (
     PLATFORMS,
@@ -294,6 +306,167 @@ async def test_device_removal_requires_a_fresh_conclusive_absent_inventory(
     # Assert: Presence and incomplete inventory both reject removal.
     assert result is expected_result
     coordinator.async_get_full_inventory.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_device_removal_returns_false_after_unload(
+    hass: HomeAssistant, mock_client: FixtureViClient
+) -> None:
+    """Reject device removal cleanly when the config entry is unloaded."""
+    # Arrange: Set up and then unload the integration so runtime_data is gone.
+    entry = _build_entry()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        device_registry = dr.async_get(hass)
+        device_entry = dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        )[0]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    # Act: Call the removal callback on the unloaded entry.
+    result = await async_remove_config_entry_device(hass, entry, device_entry)
+
+    # Assert: Removal is rejected safely without an AttributeError.
+    assert result is False
+
+
+@pytest.mark.asyncio
+async def test_removed_device_is_evicted_from_coordinator_and_not_resurrected(
+    hass: HomeAssistant, mock_client: FixtureViClient
+) -> None:
+    """Evict a removed device from coordinator state so polls do not resurrect it."""
+    # Arrange: Set up the integration with two devices on the same gateway.
+    base_device = (await mock_client.get_full_installation_status("99999"))[0]
+    removed_device = dataclasses.replace(base_device, id="0")
+    retained_device = dataclasses.replace(base_device, id="1")
+    mock_client.get_installations = AsyncMock(
+        return_value=[
+            Installation(id=base_device.installation_id, description="", alias="")
+        ]
+    )
+    mock_client.get_gateways = AsyncMock(
+        return_value=[
+            Gateway(
+                serial=base_device.gateway_serial,
+                version="1.0",
+                status="Online",
+                installation_id=base_device.installation_id,
+            )
+        ]
+    )
+    mock_client.get_devices = AsyncMock(return_value=[removed_device, retained_device])
+    mock_client.refresh_gateway_devices = AsyncMock(
+        return_value=GatewayDeviceRefreshResult([removed_device, retained_device], {})
+    )
+    entry = _build_entry()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    removed_key = f"{removed_device.gateway_serial}_{removed_device.id}"
+    retained_key = f"{retained_device.gateway_serial}_{retained_device.id}"
+    coordinator._failed_device_keys.add(removed_key)
+    coordinator._device_log_numbers[removed_key] = 1
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    removed_identifier = (
+        DOMAIN,
+        f"{removed_device.gateway_serial}-{removed_device.id}",
+    )
+    device_entry = next(
+        (
+            entry_device
+            for entry_device in dr.async_entries_for_config_entry(
+                device_registry, entry.entry_id
+            )
+            if removed_identifier in entry_device.identifiers
+        ),
+        None,
+    )
+    assert device_entry is not None
+
+    # Act: Confirm the device is absent in fresh inventory and remove it as HA does.
+    mock_client.get_devices = AsyncMock(return_value=[retained_device])
+    mock_client.refresh_gateway_devices = AsyncMock(
+        return_value=GatewayDeviceRefreshResult([retained_device], {})
+    )
+    assert await async_remove_config_entry_device(hass, entry, device_entry) is True
+    device_registry.async_remove_device(device_entry.id)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    # Assert: Only the retained device stays tracked and polled; removed device stays gone.
+    assert [device.id for device in coordinator._known_devices] == [retained_device.id]
+    assert list(coordinator.data) == [retained_key]
+    assert removed_key not in coordinator._failed_device_keys
+    assert removed_key not in coordinator._device_log_numbers
+    mock_client.refresh_gateway_devices.assert_awaited_once_with([retained_device])
+    assert (
+        next(
+            (
+                entry_device
+                for entry_device in dr.async_entries_for_config_entry(
+                    device_registry, entry.entry_id
+                )
+                if removed_identifier in entry_device.identifiers
+            ),
+            None,
+        )
+        is None
+    )
+
+    # Act: If the removed device later reappears in coordinator data, its entities return.
+    coordinator.data = {retained_key: retained_device, removed_key: removed_device}
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+
+    # Assert: Entities for the re-added device can be registered again cleanly.
+    outside_unique_id = (
+        f"{removed_device.gateway_serial}-{removed_device.id}-"
+        "heating.sensors.temperature.outside"
+    )
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, outside_unique_id)
+        is not None
+    )
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.asyncio

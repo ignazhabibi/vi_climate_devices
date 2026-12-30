@@ -110,8 +110,12 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Allow removal only after a fresh inventory confirms the device is absent."""
     del hass
+    coordinator = getattr(entry, "runtime_data", None)
+    if not isinstance(coordinator, ViClimateDataUpdateCoordinator):
+        return False
+
     try:
-        inventory = await entry.runtime_data.async_get_full_inventory()
+        inventory = await coordinator.async_get_full_inventory()
     except (
         ClientError,
         ConfigEntryAuthFailed,
@@ -124,7 +128,11 @@ async def async_remove_config_entry_device(
     inventory_identifiers = {
         (DOMAIN, f"{device.gateway_serial}-{device.id}") for device in inventory
     }
-    return not bool(device_entry.identifiers & inventory_identifiers)
+    if device_entry.identifiers & inventory_identifiers:
+        return False
+
+    await coordinator.async_remove_devices(device_entry.identifiers)
+    return True
 
 
 class HAAuth(AbstractAuth):
