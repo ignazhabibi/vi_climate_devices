@@ -506,6 +506,19 @@ def test_parse_status_messages_skips_malformed_entries():
         pytest.param(
             [
                 Feature(
+                    name="heating.compressors.enabled",
+                    value=[0],
+                    unit=None,
+                    is_enabled=True,
+                    is_ready=True,
+                )
+            ],
+            True,
+            id="non-empty-int-enabled-list",
+        ),
+        pytest.param(
+            [
+                Feature(
                     name="heating.compressors.0.statistics.hours",
                     value=100,
                     unit="hour",

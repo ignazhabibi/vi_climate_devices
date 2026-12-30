@@ -15,11 +15,7 @@ from datetime import datetime, tzinfo
 
 from vi_api_client import Device, FeatureValue, JsonValue
 
-from .utils import (
-    get_feature_status_entries,
-    get_feature_string_options,
-    get_feature_string_value,
-)
+from .utils import get_feature_status_entries, get_feature_string_value
 
 STATUS_MESSAGES_FEATURE = "device.messages.status.raw"
 
@@ -89,9 +85,7 @@ def is_heat_pump(device: Device) -> bool:
             continue
         suffix = feature.name[len(prefix) :]
         if suffix == "enabled":
-            if isinstance(feature.value, list) and get_feature_string_options(
-                feature.value
-            ):
+            if isinstance(feature.value, list) and feature.value:
                 return True
         elif suffix.split(".", 1)[0].isdigit():
             return True

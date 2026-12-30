@@ -140,6 +140,29 @@ def get_feature_string_options(options: Sequence[JsonValue] | None) -> list[str]
     return [option for option in options if isinstance(option, str)]
 
 
+def get_feature_select_options(feature: Feature | None) -> list[str]:
+    """Return normalized string API options from a feature's constraints."""
+    if not feature or not feature.constraints or not feature.constraints.options:
+        return []
+
+    # Options can be Dict[value, label] or List[value]; normalize to strings.
+    normalized_opts: list[str] = []
+    for opt in feature.constraints.options:
+        if isinstance(opt, dict):
+            option_value = opt.get("value")
+            if isinstance(option_value, str):
+                normalized_opts.append(option_value)
+        elif isinstance(opt, str):
+            normalized_opts.append(opt)
+    return normalized_opts
+
+
+def has_non_boolean_select_options(feature: Feature | None) -> bool:
+    """Return whether a feature advertises enum options beyond boolean states."""
+    options = get_feature_select_options(feature)
+    return bool(options) and any(not is_feature_boolean_like(opt) for opt in options)
+
+
 def get_feature_status_entries(
     value: FeatureValue,
 ) -> list[dict[str, JsonValue]] | None:

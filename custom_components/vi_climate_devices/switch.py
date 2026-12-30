@@ -31,6 +31,7 @@ from .exceptions import ExceptionTranslationKey, home_assistant_error
 from .utils import (
     beautify_name,
     get_feature_bool_value,
+    has_non_boolean_select_options,
     is_feature_boolean_like,
     is_feature_ignored,
 )
@@ -180,8 +181,12 @@ def _discover_switches(
                     continue
 
                 # Automatic Discovery (Fallback)
-                # Writable boolean-like feature
-                if feature.is_writable and is_feature_boolean_like(feature.value):
+                # Writable boolean-like feature without non-boolean enum options
+                if (
+                    feature.is_writable
+                    and is_feature_boolean_like(feature.value)
+                    and not has_non_boolean_select_options(feature)
+                ):
                     description = SwitchEntityDescription(
                         key=feature.name,
                         name=beautify_name(feature.name),

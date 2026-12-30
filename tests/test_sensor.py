@@ -1232,7 +1232,7 @@ async def test_numeric_sensor_returns_none_for_non_numeric_string_without_crashi
     assert numeric_sensor.native_value is None
     assert numeric_sensor.state is None
     assert text_sensor.native_value == "error"
-    assert timestamp_sensor._expects_numeric_value() is False
+    assert timestamp_sensor.native_value == "error"
 
 
 @pytest.mark.asyncio

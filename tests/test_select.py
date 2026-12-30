@@ -28,6 +28,7 @@ from custom_components.vi_climate_devices.select import (
     ViClimateSelect,
     _discover_selects,
 )
+from custom_components.vi_climate_devices.switch import _discover_switches
 
 # Heating circuit, DHW, and ventilation modes have no select; the battery
 # control mode of the Vitocharge Evolution 08 is a defined select.
@@ -405,11 +406,10 @@ async def test_select_updates_options_and_api_mapping_dynamically() -> None:
 
 
 @pytest.mark.asyncio
-async def test_auto_discovered_select_skips_empty_options_and_boolean_controls() -> (
-    None
-):
-    """Skip empty option lists and boolean-like controls owned by switch."""
-    # Arrange: Build a device with empty-options, boolean-like, and valid select features.
+async def test_auto_discovered_select_and_switch_partition_by_options() -> None:
+    """Classify writable controls by advertised options so they never flap."""
+    # Arrange: Cover empty options, boolean-only options, and multi-mode enums
+    # whose current value happens to be boolean-like ("off").
     device = (
         await FixtureViClient(SELECT_FIXTURE).get_full_installation_status("99999")
     )[0]
@@ -430,18 +430,31 @@ async def test_auto_discovered_select_skips_empty_options_and_boolean_controls()
         ),
         dataclasses.replace(
             base_feature,
+            name="heating.custom.enumCurrentlyOff",
+            value="off",
+            constraints=FeatureConstraints(options=("off", "eco", "comfort")),
+        ),
+        dataclasses.replace(
+            base_feature,
             name="heating.custom.modeControl",
             value="auto",
             constraints=FeatureConstraints(options=("auto", "manual")),
         ),
     ]
     custom_device = dataclasses.replace(device, features=features)
+    coordinator = MagicMock(data={"device": custom_device})
 
-    # Act: Run select discovery.
-    keys = [
-        entity.entity_description.key
-        for entity in _discover_selects(MagicMock(data={"device": custom_device}))
+    # Act: Run both fallback discoverers on the same snapshot.
+    select_keys = [
+        entity.entity_description.key for entity in _discover_selects(coordinator)
+    ]
+    switch_keys = [
+        entity.entity_description.key for entity in _discover_switches(coordinator)
     ]
 
-    # Assert: Only the real multi-option non-boolean control becomes a select.
-    assert keys == ["heating.custom.modeControl"]
+    # Assert: Multi-option enums stay selects even when "off"; boolean-only stays switch.
+    assert select_keys == [
+        "heating.custom.enumCurrentlyOff",
+        "heating.custom.modeControl",
+    ]
+    assert switch_keys == ["heating.custom.booleanControl"]
