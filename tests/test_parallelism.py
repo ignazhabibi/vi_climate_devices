@@ -3,6 +3,7 @@
 from custom_components.vi_climate_devices import (
     binary_sensor,
     climate,
+    fan,
     number,
     select,
     sensor,
@@ -16,6 +17,7 @@ def test_platforms_declare_unlimited_parallel_updates() -> None:
     platforms = (
         binary_sensor,
         climate,
+        fan,
         number,
         select,
         sensor,
