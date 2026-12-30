@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity
@@ -14,20 +13,14 @@ from homeassistant.components.climate.const import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import (
-    HomeAssistantError,
-    ServiceValidationError,
-)
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from vi_api_client import Feature, ViCommandRejectedError, ViError
+from vi_api_client import Feature
 
 from . import ViClimateDevicesConfigEntry
-from .const import DOMAIN
 from .coordinator import ViClimateDataUpdateCoordinator
 from .entity import (
     ViClimateEntity,
     async_setup_dynamic_entities,
-    describe_write_rejection,
     get_numbered_translation,
 )
 from .exceptions import (
@@ -41,8 +34,6 @@ from .utils import (
     get_feature_string_value,
     get_suggested_precision,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
@@ -66,15 +57,26 @@ API_TO_HA_HVAC_MODE = {
     "standby": HVACMode.OFF,
 }
 
-# Mapping from Home Assistant HVACMode to prioritized candidate API operating modes.
-# We will select the first candidate from the list that is actually supported
-# by the device.
+# Mapping from Home Assistant HVACMode to prioritized candidate API operating
+# modes. We select the first candidate supported by the device. For OFF, "dhw"
+# precedes "standby" so turning off a heating circuit on combined-mode
+# controllers keeps domestic hot water active; devices without "dhw" pick
+# "standby" or "off".
 # Sort the keys alphabetically.
 HA_TO_API_HVAC_MODE: dict[HVACMode, list[str]] = {
     HVACMode.COOL: ["cooling", "dhwAndHeatingCooling"],
     HVACMode.HEAT: ["heating", "dhwAndHeating"],
     HVACMode.HEAT_COOL: ["heatingCooling", "dhwAndHeatingCooling"],
-    HVACMode.OFF: ["standby", "off"],
+    HVACMode.OFF: ["dhw", "standby", "off"],
+}
+
+# Fallback API mode when an older device reports no operating-mode options.
+# Sort the keys alphabetically.
+DEFAULT_API_HVAC_MODE: dict[HVACMode, str] = {
+    HVACMode.COOL: "cooling",
+    HVACMode.HEAT: "heating",
+    HVACMode.HEAT_COOL: "heatingCooling",
+    HVACMode.OFF: "standby",
 }
 
 # Temperature levels whose setpoints live in program temperature features.
@@ -140,6 +142,8 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
         self._circuit_index = circuit_index
         self._feature_name = f"heating.circuits.{circuit_index}.operating.modes.active"
         self._availability_feature_names = (self._feature_name,)
+        self._optimistic_temp: float | None = None
+        self._optimistic_mode: HVACMode | None = None
 
         self._attr_unique_id = (
             f"{self._unique_id_prefix}-heating_circuit_{circuit_index}"
@@ -153,18 +157,6 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
             "heating.circuits.",
             circuit_index,
         )
-
-        mode_feature = self._get_feature(self._feature_name)
-        available_hvac_modes = self.hvac_modes
-        if (
-            mode_feature
-            and mode_feature.is_writable
-            and HVACMode.OFF in available_hvac_modes
-            and any(mode != HVACMode.OFF for mode in available_hvac_modes)
-        ):
-            self._attr_supported_features |= (
-                ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
-            )
 
     # --- Helpers to get latest features ---
 
@@ -355,12 +347,33 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
             return None
         return temp_feature
 
+    @staticmethod
+    def _temp_feature_matches_mode(temp_feature_name: str, hvac_mode: HVACMode) -> bool:
+        """Return whether a resolved program setpoint matches the requested mode."""
+        is_cooling_setpoint = temp_feature_name.endswith("Cooling.temperature")
+        if hvac_mode == HVACMode.COOL:
+            return is_cooling_setpoint
+        if hvac_mode == HVACMode.HEAT:
+            return not is_cooling_setpoint
+        return True
+
     # --- Properties ---
 
     @property
     def supported_features(self) -> ClimateEntityFeature:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return capabilities available for the current operating program."""
-        supported_features = self._attr_supported_features
+        supported_features = ClimateEntityFeature(0)
+        mode_feature = self._get_feature(self._feature_name)
+        available_hvac_modes = self.hvac_modes
+        if (
+            mode_feature
+            and mode_feature.is_writable
+            and HVACMode.OFF in available_hvac_modes
+            and any(mode != HVACMode.OFF for mode in available_hvac_modes)
+        ):
+            supported_features |= (
+                ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+            )
         if self._get_active_temp_feature():
             supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
         return supported_features
@@ -379,7 +392,7 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
     @property
     def native_target_temperature(self) -> float | None:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return the temperature we try to reach."""
-        if hasattr(self, "_optimistic_temp") and self._optimistic_temp is not None:
+        if self._optimistic_temp is not None:
             return self._optimistic_temp
 
         temp_feature = self._get_active_temp_feature()
@@ -433,7 +446,7 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
     @property
     def hvac_mode(self) -> HVACMode | None:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return current HVAC mode."""
-        if hasattr(self, "_optimistic_mode") and self._optimistic_mode is not None:
+        if self._optimistic_mode is not None:
             return self._optimistic_mode
 
         mode_feature = self._get_feature(
@@ -505,68 +518,42 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
             return
 
         mode_changed = False
-        has_optimistic_temp = False
-        try:
-            if hvac_mode is not None and hvac_mode not in (
-                HVACMode.OFF,
-                self.hvac_mode,
-            ):
-                await self.async_set_hvac_mode(hvac_mode)
-                mode_changed = True
-                await self.coordinator.async_request_refresh()
+        if hvac_mode is not None and hvac_mode not in (HVACMode.OFF, self.hvac_mode):
+            await self.async_set_hvac_mode(hvac_mode)
+            mode_changed = True
+            await self.coordinator.async_refresh()
+            if not self.available or self.hvac_mode != hvac_mode:
+                raise home_assistant_error(
+                    ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED
+                )
 
-            temp_feature = self._get_active_temp_feature()
-            if not temp_feature:
-                raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
-
-            # 1. OPTIMISTIC UPDATE
-            self._optimistic_temp = value
-            has_optimistic_temp = True
-            self.async_write_ha_state()
-
-            await self.coordinator.async_set_feature(
-                self._map_key, temp_feature.name, value
-            )
-
-            if (
-                hvac_mode is not None
-                and not mode_changed
-                and hvac_mode != self.hvac_mode
-            ):
-                await self.async_set_hvac_mode(hvac_mode)
-
-            # Clear optimistic value.
-            self._optimistic_temp = None
-            self.async_write_ha_state()
-        except ServiceValidationError:
-            if has_optimistic_temp:
-                self._optimistic_temp = None
-                self.async_write_ha_state()
-            raise
-        except (ValueError, ViCommandRejectedError) as err:
-            # Handled before ViError: a rejection is a user-facing validation
-            # outcome, not a general write failure.
-            if has_optimistic_temp:
-                self._optimistic_temp = None
-                self.async_write_ha_state()
-            _LOGGER.debug(
-                "Viessmann rejected requested temperature: %s",
-                describe_write_rejection(err),
-            )
-            raise service_validation_error(
-                ExceptionTranslationKey.COMMAND_REJECTED
-            ) from err
-        except (HomeAssistantError, ViError) as err:
-            # ROLLBACK on error.
-            if has_optimistic_temp:
-                self._optimistic_temp = None
-                self.async_write_ha_state()
-            if isinstance(err, HomeAssistantError) and err.translation_domain == DOMAIN:
-                raise
-            _LOGGER.debug("Unable to change Viessmann temperature: %s", err)
+        temp_feature = self._get_active_temp_feature()
+        if not temp_feature:
+            raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
+        if (
+            mode_changed
+            and hvac_mode is not None
+            and not self._temp_feature_matches_mode(temp_feature.name, hvac_mode)
+        ):
             raise home_assistant_error(
                 ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED
-            ) from err
+            )
+
+        self._optimistic_temp = value
+        self.async_write_ha_state()
+        await self._async_write_feature(
+            temp_feature.name,
+            value,
+            ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED,
+            self._clear_optimistic_temp,
+        )
+
+        if hvac_mode is not None and not mode_changed and hvac_mode != self.hvac_mode:
+            await self.async_set_hvac_mode(hvac_mode)
+
+    def _clear_optimistic_temp(self) -> None:
+        """Forget the unconfirmed target temperature."""
+        self._optimistic_temp = None
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new HVAC mode."""
@@ -576,22 +563,28 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
         if not mode_feature:
             raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
 
+        if hvac_mode == self.hvac_mode:
+            return
+
         available_options = get_feature_string_options(
             mode_feature.constraints.options if mode_feature.constraints else None
         )
-
         candidates = HA_TO_API_HVAC_MODE.get(hvac_mode, [])
-        target_api_mode = None
-        for candidate in candidates:
-            if candidate in available_options:
-                target_api_mode = candidate
-                break
+
+        if available_options:
+            target_api_mode = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate in available_options
+                ),
+                None,
+            )
+        else:
+            target_api_mode = DEFAULT_API_HVAC_MODE.get(hvac_mode)
 
         if target_api_mode is None:
-            if candidates:
-                target_api_mode = candidates[0]
-            else:
-                raise service_validation_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+            raise service_validation_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
 
         self._optimistic_mode = hvac_mode
         self.async_write_ha_state()
