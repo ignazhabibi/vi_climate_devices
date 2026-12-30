@@ -29,6 +29,7 @@ from .exceptions import (
     service_validation_error,
 )
 from .utils import (
+    align_value_to_constraints,
     get_feature_number_value,
     get_feature_string_options,
     get_feature_string_value,
@@ -539,11 +540,12 @@ class ViClimate(ViClimateEntity, ClimateEntity):  # pyright: ignore[reportIncomp
                 ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED
             )
 
-        self._optimistic_temp = value
+        aligned_value = align_value_to_constraints(value, temp_feature.constraints)
+        self._optimistic_temp = aligned_value
         self.async_write_ha_state()
         await self._async_write_feature(
             temp_feature.name,
-            value,
+            aligned_value,
             ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED,
             self._clear_optimistic_temp,
         )

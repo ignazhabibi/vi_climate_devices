@@ -6,7 +6,6 @@ from homeassistant.components.select import SelectEntity, SelectEntityDescriptio
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from vi_api_client import Feature
 
 from . import ViClimateDevicesConfigEntry
 from .const import IGNORED_FEATURES, TESTED_DEVICES
@@ -127,8 +126,6 @@ class ViClimateSelect(ViClimateFeatureEntity, SelectEntity):  # pyright: ignore[
         )
         self.entity_description = description
         self._optimistic_option: str | None = None
-        self._api_values_by_option: dict[str, str] = {}
-        self._update_options(self.feature_data)
 
     def _to_option(self, api_value: str) -> str:
         """Return the option for an API value; only defined selects translate."""
@@ -136,27 +133,27 @@ class ViClimateSelect(ViClimateFeatureEntity, SelectEntity):  # pyright: ignore[
             return api_value
         return api_value_to_option_key(api_value)
 
-    def _update_options(self, feature: Feature | None) -> None:
-        """Extract available options from the feature constraints."""
-        self._attr_options = []
-        self._api_values_by_option = {}
-        if feature and feature.constraints and feature.constraints.options:
-            # Options can be Dict[value, label] or List[value]
-            # We normalize to list of strings
-            normalized_opts: list[str] = []
-            for opt in feature.constraints.options:
-                if isinstance(opt, dict):
-                    option_value = opt.get("value")
-                    if isinstance(option_value, str):
-                        # Case B: Dict with value/(label)
-                        normalized_opts.append(option_value)
-                elif isinstance(opt, str):
-                    # Case A: String value
-                    normalized_opts.append(opt)
-            self._api_values_by_option = {
-                self._to_option(api_value): api_value for api_value in normalized_opts
-            }
-            self._attr_options = list(self._api_values_by_option)
+    def _get_api_values_by_option(self) -> dict[str, str]:
+        """Return the current mapping from HA options to raw API values."""
+        feature = self.feature_data
+        if not feature or not feature.constraints or not feature.constraints.options:
+            return {}
+
+        # Options can be Dict[value, label] or List[value]; normalize to strings.
+        normalized_opts: list[str] = []
+        for opt in feature.constraints.options:
+            if isinstance(opt, dict):
+                option_value = opt.get("value")
+                if isinstance(option_value, str):
+                    normalized_opts.append(option_value)
+            elif isinstance(opt, str):
+                normalized_opts.append(opt)
+        return {self._to_option(api_value): api_value for api_value in normalized_opts}
+
+    @property
+    def options(self) -> list[str]:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Return the available options from current feature constraints."""
+        return list(self._get_api_values_by_option())
 
     @property
     def current_option(self) -> str | None:  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -183,11 +180,12 @@ class ViClimateSelect(ViClimateFeatureEntity, SelectEntity):  # pyright: ignore[
         if not feat:
             raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
 
+        api_value = self._get_api_values_by_option().get(option, option)
         self._optimistic_option = option
         self.async_write_ha_state()
         await self._async_write_feature(
             feat.name,
-            self._api_values_by_option.get(option, option),
+            api_value,
             ExceptionTranslationKey.SELECTION_FAILED,
             self._clear_optimistic_option,
         )

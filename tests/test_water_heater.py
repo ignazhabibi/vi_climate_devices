@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.water_heater import (
+    ATTR_OPERATION_MODE,
     # TODO(HA 2026.10): Import the marked names from
     # homeassistant.components.water_heater.const and drop the pyright ignores.
     SERVICE_SET_OPERATION_MODE,  # pyright: ignore[reportPrivateImportUsage]
@@ -19,10 +20,12 @@ from homeassistant.components.water_heater import (
 from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import MockConfigEntry
 from vi_api_client import (
     Device,
     Feature,
+    FeatureConstraints,
     FeatureValue,
     FixtureViClient,
     GatewayDeviceRefreshResult,
@@ -785,3 +788,191 @@ async def test_water_heater_reads_successor_temperature_and_falls_back(
 
     # Assert: The deprecated feature is read as the fallback.
     assert entity.native_current_temperature == 40.0
+
+
+@pytest.mark.asyncio
+async def test_water_heater_updates_constraints_dynamically(
+    mock_client: FixtureViClient,
+) -> None:
+    """Read live min/max/step limits after coordinator refreshes."""
+    # Arrange: Build a water heater with the fixture's initial 10..60 step 1 limits.
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    target_feature = device.get_feature(FEATURE_TARGET_TEMP)
+    assert target_feature is not None
+    coordinator = MagicMock(data={"device": device})
+    entity = ViClimateWaterHeater(coordinator, "device", target_feature)
+    assert (entity.min_temp, entity.max_temp, entity.target_temperature_step) == (
+        10.0,
+        60.0,
+        1.0,
+    )
+
+    # Act: Refresh the device with updated limits and 0.5 step.
+    updated_target = replace(
+        target_feature,
+        constraints=FeatureConstraints(min=15.0, max=65.0, step=0.5),
+    )
+    coordinator.data = {
+        "device": replace(
+            device,
+            features=[
+                updated_target if feature.name == FEATURE_TARGET_TEMP else feature
+                for feature in device.features
+            ],
+        )
+    }
+
+    # Assert: Properties and display precision update immediately.
+    assert (entity.min_temp, entity.max_temp, entity.target_temperature_step) == (
+        15.0,
+        65.0,
+        0.5,
+    )
+    assert entity.suggested_display_precision == 1
+
+    # Assert: Missing constraints fall back to base defaults without error.
+    coordinator.data = {}
+    assert entity.target_temperature_step is None
+    assert entity.min_temp < entity.max_temp
+
+
+@pytest.mark.asyncio
+async def test_water_heater_snaps_fahrenheit_temperature_to_step(
+    hass: HomeAssistant, mock_client: FixtureViClient
+) -> None:
+    """Snap Fahrenheit-converted setpoints onto the device's Celsius step grid."""
+    # Arrange: Configure Home Assistant for Fahrenheit and spy on client writes.
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    mock_client.set_feature = AsyncMock(wraps=mock_client.set_feature)
+    entry = MockConfigEntry(domain=DOMAIN, data={"client_id": "123", "token": "abc"})
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # Act: Set 130 °F (54.444... °C) against a 1 °C step constraint.
+        await hass.services.async_call(
+            "water_heater",
+            SERVICE_SET_TEMPERATURE,
+            {
+                "entity_id": "water_heater.e3_vitocal_16_dhw_water_heater",
+                "temperature": 130,
+            },
+            blocking=True,
+        )
+
+        # Assert: The write snapped to 54.0 °C and passed client validation.
+        mock_client.set_feature.assert_awaited_once()
+        await_args = mock_client.set_feature.await_args
+        assert await_args is not None
+        args = await_args.args
+        assert args[1].name == FEATURE_TARGET_TEMP
+        assert args[2] == 54.0
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_water_heater_set_temperature_handles_operation_mode(
+    mock_client: FixtureViClient,
+) -> None:
+    """Apply or validate optional operation_mode passed to set_temperature."""
+    # Arrange: Device starts in STATE_ECO with eco, off, performance available.
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    target_feature = device.get_feature(FEATURE_TARGET_TEMP)
+    assert target_feature is not None
+    coordinator = MagicMock(data={"device": device})
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    entity = ViClimateWaterHeater(coordinator, "device", target_feature)
+
+    # Act: Change both mode (to performance) and temperature.
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_temperature(
+            temperature=50.0,
+            **{ATTR_OPERATION_MODE: STATE_PERFORMANCE},
+        )
+
+    # Assert: Mode switches first, then temperature is written.
+    assert [
+        (call.args[1], call.args[2])
+        for call in coordinator.async_set_feature.await_args_list
+    ] == [
+        (FEATURE_MODE, "efficientWithMinComfort"),
+        (FEATURE_TARGET_TEMP, 50.0),
+    ]
+
+    # Act: Passing OFF writes temperature first, then turns off.
+    coordinator.async_set_feature.reset_mock()
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_temperature(
+            temperature=45.0,
+            **{ATTR_OPERATION_MODE: STATE_OFF},
+        )
+    assert [
+        (call.args[1], call.args[2])
+        for call in coordinator.async_set_feature.await_args_list
+    ] == [
+        (FEATURE_TARGET_TEMP, 45.0),
+        (FEATURE_MODE, "off"),
+    ]
+
+    # Act: Passing the already-active mode writes only temperature.
+    coordinator.async_set_feature.reset_mock()
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_temperature(
+            temperature=48.0,
+            **{ATTR_OPERATION_MODE: STATE_ECO},
+        )
+    assert [
+        (call.args[1], call.args[2])
+        for call in coordinator.async_set_feature.await_args_list
+    ] == [(FEATURE_TARGET_TEMP, 48.0)]
+
+    # Act and assert: Unsupported mode fails upfront with zero writes.
+    coordinator.async_set_feature.reset_mock()
+    with (
+        pytest.raises(ServiceValidationError) as invalid_error,
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        await entity.async_set_temperature(
+            temperature=48.0,
+            **{ATTR_OPERATION_MODE: "invalid_mode"},
+        )
+    assert invalid_error.value.translation_key == "unsupported_mode"
+    coordinator.async_set_feature.assert_not_awaited()
+
+    # Act and assert: Missing mode feature fails upfront with zero writes.
+    coordinator.data = {
+        "device": replace(
+            device,
+            features=[
+                feature for feature in device.features if feature.name != FEATURE_MODE
+            ],
+        )
+    }
+    with (
+        pytest.raises(HomeAssistantError) as unavailable_error,
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        await entity.async_set_temperature(
+            temperature=48.0,
+            **{ATTR_OPERATION_MODE: STATE_PERFORMANCE},
+        )
+    assert unavailable_error.value.translation_key == "feature_unavailable"
+    coordinator.async_set_feature.assert_not_awaited()

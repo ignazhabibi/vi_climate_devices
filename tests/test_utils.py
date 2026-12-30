@@ -1,9 +1,12 @@
 """Tests for Viessmann Climate Devices utilities."""
 
+import math
+
 import pytest
-from vi_api_client import Feature, FeatureValue
+from vi_api_client import Feature, FeatureConstraints, FeatureValue
 
 from custom_components.vi_climate_devices.utils import (
+    align_value_to_constraints,
     api_value_to_option_key,
     beautify_name,
     get_feature_bool_value,
@@ -204,11 +207,88 @@ def test_get_suggested_precision():
     # Act & Assert: Verify Scientific/Edge cases.
     assert get_suggested_precision(0.0001) == 4
     assert get_suggested_precision(1e-06) == 6
+    assert get_suggested_precision(1e-07) == 7
+    assert get_suggested_precision(2.5e-07) == 8
 
     # Act & Assert: Edge cases.
     assert get_suggested_precision(None) is None
     assert get_suggested_precision(0.0) == 0
     assert get_suggested_precision(float("nan")) == 0
+    assert get_suggested_precision(float("inf")) == 0
+
+
+@pytest.mark.parametrize(
+    ("value", "constraints", "expected"),
+    [
+        pytest.param(
+            54.44444444444444,
+            FeatureConstraints(min=10.0, max=60.0, step=0.5),
+            54.5,
+            id="fahrenheit-to-half-degree-step",
+        ),
+        pytest.param(
+            21.11111111111111,
+            FeatureConstraints(min=3.0, max=37.0, step=1.0),
+            21.0,
+            id="fahrenheit-to-whole-degree-step",
+        ),
+        pytest.param(
+            0.7000000000000001,
+            FeatureConstraints(min=0.2, max=3.5, step=0.1),
+            0.7,
+            id="float-noise-snaps-cleanly",
+        ),
+        pytest.param(
+            4.7,
+            FeatureConstraints(min=None, max=10.0, step=0.5),
+            4.5,
+            id="half-step-grid-without-min",
+        ),
+        pytest.param(
+            1.28,
+            FeatureConstraints(min=0.0, max=1.3, step=0.5),
+            1.0,
+            id="in-range-value-does-not-round-past-max",
+        ),
+        pytest.param(
+            100.0,
+            FeatureConstraints(min=10.0, max=60.0, step=1.0),
+            100.0,
+            id="out-of-range-value-remains-out-of-range",
+        ),
+        pytest.param(
+            1.2e-07,
+            FeatureConstraints(min=0.0, max=1.0, step=1e-07),
+            1e-07,
+            id="sub-micro-step",
+        ),
+        pytest.param(
+            45.3,
+            FeatureConstraints(min=10.0, max=60.0, step=None),
+            45.3,
+            id="no-step-constraint",
+        ),
+        pytest.param(45.3, None, 45.3, id="no-constraints"),
+        pytest.param(
+            45.3,
+            FeatureConstraints(min=10.0, max=60.0, step=0.0),
+            45.3,
+            id="non-positive-step",
+        ),
+    ],
+)
+def test_align_value_to_constraints(
+    value: float, constraints: FeatureConstraints | None, expected: float
+) -> None:
+    """Snap numeric writes to the feature step grid without hiding range errors."""
+    assert align_value_to_constraints(value, constraints) == expected
+
+
+def test_align_value_to_constraints_ignores_non_finite_values() -> None:
+    """Return non-finite values unchanged instead of failing decimal conversion."""
+    constraints = FeatureConstraints(min=0.0, max=10.0, step=0.5)
+    result = align_value_to_constraints(float("nan"), constraints)
+    assert math.isnan(result)
 
 
 @pytest.mark.parametrize(

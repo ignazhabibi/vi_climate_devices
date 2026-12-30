@@ -16,7 +16,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import MockConfigEntry
-from vi_api_client import FeatureValue, FixtureViClient, ViCommandRejectedError
+from vi_api_client import (
+    FeatureConstraints,
+    FeatureValue,
+    FixtureViClient,
+    ViCommandRejectedError,
+)
 
 from custom_components.vi_climate_devices.const import DOMAIN
 from custom_components.vi_climate_devices.number import (
@@ -704,3 +709,119 @@ async def test_unknown_writable_number_becomes_a_fallback(
     assert fallback.entity_description.entity_category == "config"
     assert fallback.entity_registry_enabled_default is is_enabled
     assert (fallback.native_min_value, fallback.native_max_value) == (1, 1440)
+
+
+@pytest.mark.asyncio
+async def test_number_updates_constraints_dynamically_and_snaps_to_live_step(
+    mock_client: FixtureViClient,
+) -> None:
+    """Reflect updated API constraints and snap writes to the live step."""
+    # Arrange: Start with DHW target temp (min=10, max=60, step=1).
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    feature_name = "heating.dhw.temperature.main"
+    coordinator = MagicMock(data={"device": device})
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    entity = ViClimateNumber(
+        coordinator,
+        "device",
+        feature_name,
+        NumberEntityDescription(
+            key=feature_name,
+            native_min_value=5.0,
+            native_max_value=70.0,
+            native_step=2.0,
+        ),
+    )
+
+    assert (entity.native_min_value, entity.native_max_value, entity.native_step) == (
+        10.0,
+        60.0,
+        1.0,
+    )
+    assert entity.suggested_display_precision == 0
+
+    # Act: Refresh the device with expanded range and 0.5 step.
+    updated_constraints = FeatureConstraints(min=15.0, max=65.0, step=0.5)
+    coordinator.data = {
+        "device": dataclasses.replace(
+            device,
+            features=[
+                dataclasses.replace(feature, constraints=updated_constraints)
+                if feature.name == feature_name
+                else feature
+                for feature in device.features
+            ],
+        )
+    }
+
+    # Assert: Live properties and precision track the new constraints.
+    assert (entity.native_min_value, entity.native_max_value, entity.native_step) == (
+        15.0,
+        65.0,
+        0.5,
+    )
+    assert entity.suggested_display_precision == 1
+
+    # Act: Write 54.5 (valid on new 0.5 grid) and 54.7 (snaps to 54.5).
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_native_value(54.5)
+        await entity.async_set_native_value(54.7)
+
+    assert [call.args[2] for call in coordinator.async_set_feature.await_args_list] == [
+        54.5,
+        54.5,
+    ]
+
+    # Assert: Missing feature falls back to entity description, then HA defaults.
+    coordinator.data = {}
+    assert (entity.native_min_value, entity.native_max_value, entity.native_step) == (
+        5.0,
+        70.0,
+        2.0,
+    )
+    default_entity = ViClimateNumber(
+        MagicMock(data={"device": device}),
+        "device",
+        feature_name,
+        NumberEntityDescription(key=feature_name),
+    )
+    default_entity.coordinator.data = {}
+    assert default_entity.native_min_value == 0.0
+    assert default_entity.native_max_value == 100.0
+    assert default_entity.native_step is None
+
+
+@pytest.mark.asyncio
+async def test_number_without_step_constraint_writes_without_error(
+    mock_client: FixtureViClient,
+) -> None:
+    """Allow reads and writes on a bounded number that reports no step."""
+    # Arrange: Remove the step constraint from a writable bounded feature.
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    feature_name = "heating.dhw.temperature.main"
+    base_feature = device.get_feature(feature_name)
+    assert base_feature is not None
+    no_step_feature = dataclasses.replace(
+        base_feature,
+        constraints=FeatureConstraints(min=10.0, max=60.0, step=None),
+    )
+    coordinator = MagicMock(
+        data={"device": dataclasses.replace(device, features=[no_step_feature])}
+    )
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    entity = ViClimateNumber(
+        coordinator,
+        "device",
+        feature_name,
+        NumberEntityDescription(key=feature_name),
+    )
+
+    # Act: Inspect precision and write a fractional value.
+    assert entity.native_step is None
+    assert entity.suggested_display_precision is None
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_native_value(45.3)
+
+    # Assert: Value is written cleanly and optimistic state is cleared.
+    coordinator.async_set_feature.assert_awaited_once_with("device", feature_name, 45.3)
+    assert entity._optimistic_value is None

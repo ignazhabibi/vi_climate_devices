@@ -22,6 +22,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
     ServiceValidationError,
 )
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import MockConfigEntry
 from vi_api_client import (
     Device,
@@ -1454,3 +1455,58 @@ async def test_climate_turn_on_off_features_update_dynamically(
     # Assert: TURN_ON and TURN_OFF are now advertised dynamically.
     assert entity.supported_features & ClimateEntityFeature.TURN_ON
     assert entity.supported_features & ClimateEntityFeature.TURN_OFF
+
+
+@pytest.mark.asyncio
+async def test_climate_snaps_fahrenheit_temperature_to_device_step(
+    hass: HomeAssistant, mock_client: FixtureViClient
+) -> None:
+    """Snap Fahrenheit-converted climate setpoints onto the Celsius step grid."""
+    # Arrange: Configure Home Assistant for Fahrenheit and spy on real client writes.
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    mock_client.set_feature = AsyncMock(wraps=mock_client.set_feature)
+    entry = MockConfigEntry(domain=DOMAIN, data={"client_id": "123", "token": "abc"})
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # Act: Set 70 °F (21.111... °C) against a 1 °C step constraint.
+        await hass.services.async_call(
+            "climate",
+            SERVICE_SET_TEMPERATURE,
+            {
+                "entity_id": "climate.e3_vitocal_16_heating_circuit",
+                "temperature": 70,
+            },
+            blocking=True,
+        )
+
+        # Assert: The write snapped to 21.0 °C and passed client validation.
+        mock_client.set_feature.assert_awaited_once()
+        await_args = mock_client.set_feature.await_args
+        assert await_args is not None
+        args = await_args.args
+        assert (
+            args[1].name
+            == "heating.circuits.0.operating.programs.normalHeating.temperature"
+        )
+        assert args[2] == 21.0
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
