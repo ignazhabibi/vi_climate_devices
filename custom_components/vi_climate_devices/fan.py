@@ -198,7 +198,7 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
         return mode
 
     async def _async_exit_standby_quick_mode(self) -> None:
-        """Clear standby quick mode unless the device is already running."""
+        """Clear the standby quick mode unless it is already inactive."""
         if not self._has_standby_quick_mode():
             return
         standby = self._get_feature(FEATURE_STANDBY_QUICK_MODE)
@@ -224,12 +224,22 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
         **kwargs: Any,
     ) -> None:
         """Leave standby, optionally with a level or preset."""
-        if preset_mode is not None:
+        resolved_mode = (
             self._resolve_preset_api_mode(preset_mode)
+            if preset_mode is not None
+            else None
+        )
         if percentage is not None and percentage > 0 and not self._levels():
             raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
-        if percentage == 0 and not (
-            self._has_standby_quick_mode() or MODE_STANDBY in self._api_modes()
+        if percentage == 0 and (
+            resolved_mode is not None
+            or not (self._has_standby_quick_mode() or MODE_STANDBY in self._api_modes())
+        ):
+            raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+        if (
+            resolved_mode is not None
+            and percentage is not None
+            and resolved_mode != MODE_PERMANENT
         ):
             raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
 
@@ -237,14 +247,12 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
             await self.async_turn_off()
             return
 
-        if preset_mode is not None:
-            await self.async_set_preset_mode(preset_mode)
-            if percentage is not None:
-                await self.async_set_percentage(percentage)
-            return
-
         if percentage is not None:
             await self.async_set_percentage(percentage)
+            return
+
+        if preset_mode is not None:
+            await self.async_set_preset_mode(preset_mode)
             return
 
         if self._has_standby_quick_mode():

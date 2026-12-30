@@ -478,16 +478,79 @@ async def test_fan_turn_on_with_percentage_avoids_double_mode_write() -> None:
     ] == [(FEATURE_MODE, "permanent")]
     coordinator.async_run_command.assert_awaited_once()
 
-    # Act: Turn on with both preset_mode and percentage.
+    # Act: Turn on with permanent preset and percentage (compatible, single mode write).
     coordinator.async_set_feature.reset_mock()
     coordinator.async_run_command.reset_mock()
     with patch.object(entity, "async_write_ha_state"):
-        await entity.async_turn_on(preset_mode="ventilation", percentage=75)
+        await entity.async_turn_on(preset_mode="permanent", percentage=75)
     assert [
         (call.args[1], call.args[2])
         for call in coordinator.async_set_feature.await_args_list
+    ] == [(FEATURE_MODE, "permanent")]
+    coordinator.async_run_command.assert_awaited_once()
+
+    # Act and assert: Reject conflicting preset + percentage combinations upfront.
+    coordinator.async_set_feature.reset_mock()
+    coordinator.async_run_command.reset_mock()
+    with pytest.raises(HomeAssistantError) as conflict_error:
+        await entity.async_turn_on(preset_mode="ventilation", percentage=75)
+    assert conflict_error.value.translation_key == "unsupported_mode"
+    with pytest.raises(HomeAssistantError) as zero_conflict_error:
+        await entity.async_turn_on(preset_mode="permanent", percentage=0)
+    assert zero_conflict_error.value.translation_key == "unsupported_mode"
+    coordinator.async_set_feature.assert_not_awaited()
+    coordinator.async_run_command.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fan_standby_quick_mode_handles_preset_and_percentage_combinations(
+    hass: HomeAssistant,
+) -> None:
+    """Apply compatible preset+percentage once and reject conflicts on Vitopure."""
+    # Arrange: Set up Vitopure 350 starting in standby quick mode.
+    client, set_feature, run_command = _spy_client("Vitopure350")
+    await _setup_integration(hass, client)
+
+    # Act and assert: Conflicting combinations fail with zero writes.
+    with pytest.raises(HomeAssistantError) as conflict_error:
+        await _call(
+            hass,
+            SERVICE_TURN_ON,
+            {
+                "entity_id": VITOPURE_FAN,
+                ATTR_PRESET_MODE: "ventilation",
+                ATTR_PERCENTAGE: 75,
+            },
+        )
+    assert conflict_error.value.translation_key == "unsupported_mode"
+    with pytest.raises(HomeAssistantError) as zero_error:
+        await _call(
+            hass,
+            SERVICE_TURN_ON,
+            {
+                "entity_id": VITOPURE_FAN,
+                ATTR_PRESET_MODE: "ventilation",
+                ATTR_PERCENTAGE: 0,
+            },
+        )
+    assert zero_error.value.translation_key == "unsupported_mode"
+    set_feature.assert_not_awaited()
+    run_command.assert_not_awaited()
+
+    # Act: Compatible permanent + percentage clears standby once and sets level.
+    await _call(
+        hass,
+        SERVICE_TURN_ON,
+        {
+            "entity_id": VITOPURE_FAN,
+            ATTR_PRESET_MODE: "permanent",
+            ATTR_PERCENTAGE: 75,
+        },
+    )
+    assert [
+        (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
     ] == [
-        (FEATURE_MODE, "ventilation"),
+        ("ventilation.quickmodes.standby.active", False),
         (FEATURE_MODE, "permanent"),
     ]
-    coordinator.async_run_command.assert_awaited_once()
+    run_command.assert_awaited_once()
