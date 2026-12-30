@@ -261,7 +261,11 @@ mode: single
 This is a cloud-polling integration. After the initial account discovery, it
 refreshes known devices every **90 seconds** through the Viessmann API. It also
 performs a complete account inventory every **24 hours**, so newly available
-devices and features can take up to 24 hours to appear.
+devices and features can take up to 24 hours to appear. If a periodic inventory
+fails transiently, known devices continue refreshing on the regular schedule
+and the inventory is retried after **1 hour**. If Viessmann reports an API rate
+limit (HTTP 429), polling pauses for the server's `Retry-After` duration (or
+**5 minutes** when no `Retry-After` header is provided).
 
 Writes and refreshes are serialized to prevent concurrent API requests. A
 successful supported control action immediately updates the relevant entity
