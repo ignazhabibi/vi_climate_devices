@@ -1,5 +1,6 @@
 """Tests for ViClimate climate entities."""
 
+import asyncio
 from dataclasses import replace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,7 +17,11 @@ from homeassistant.components.climate.const import (
 )
 from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    OAuth2TokenRequestReauthError,
+    ServiceValidationError,
+)
 from pytest_homeassistant.common import MockConfigEntry
 from vi_api_client import (
     Device,
@@ -385,23 +390,23 @@ async def test_climate_creation_and_services(  # noqa: PLR0915
         assert args[1].name == "heating.circuits.0.operating.modes.active"
         assert args[2] == "heating"
 
-        # Act: Use the supported Climate turn actions.
+        # Act: Use the supported Climate turn actions across real transitions.
         mock_client.set_feature.reset_mock()
         await hass.services.async_call(
-            "climate", SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
+            "climate", SERVICE_TURN_OFF, {"entity_id": entity_id}, blocking=True
         )
         await hass.services.async_call(
-            "climate", SERVICE_TURN_OFF, {"entity_id": entity_id}, blocking=True
+            "climate", SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
         )
 
         # Assert: The actions change the operating mode instead of being rejected.
         assert mock_client.set_feature.call_count == 2
         args, _ = mock_client.set_feature.call_args_list[0]
         assert args[1].name == "heating.circuits.0.operating.modes.active"
-        assert args[2] == "heating"
+        assert args[2] == "standby"
         args, _ = mock_client.set_feature.call_args_list[1]
         assert args[1].name == "heating.circuits.0.operating.modes.active"
-        assert args[2] == "standby"
+        assert args[2] == "heating"
 
         # Act & Assert: Attempting to set preset mode raises HomeAssistantError since it is not supported.
         with pytest.raises(
@@ -554,6 +559,13 @@ async def test_climate_requires_writable_active_program_temperature(
             "normalHeating",
             id="cooling-to-heating",
         ),
+        pytest.param(
+            "heating",
+            "normalHeating",
+            HVACMode.HEAT_COOL,
+            "normalHeating",
+            id="heating-to-heat-cool",
+        ),
     ],
 )
 async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
@@ -565,6 +577,11 @@ async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
 ) -> None:
     """Test combined mode and temperature actions use the selected program."""
     # Arrange: Model the authoritative device state before and after a mode change.
+    requested_api_mode = {
+        HVACMode.COOL: "cooling",
+        HVACMode.HEAT: "heating",
+        HVACMode.HEAT_COOL: "heatingCooling",
+    }[requested_mode]
     initial_device = (await mock_client.get_full_installation_status("99999"))[0]
     normal_heating_temperature = next(
         feature
@@ -590,7 +607,8 @@ async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
             feature,
             value=initial_mode,
             constraints=replace(
-                mode_constraints, options=("heating", "cooling", "standby")
+                mode_constraints,
+                options=("heating", "cooling", "heatingCooling", "standby"),
             ),
         )
         if feature.name == CIRCUIT_MODE_FEATURE
@@ -605,7 +623,7 @@ async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
         features=[
             replace(feature, value=requested_program)
             if feature.name == ACTIVE_PROGRAM_FEATURE
-            else replace(feature, value=requested_mode.value)
+            else replace(feature, value=requested_api_mode)
             if feature.name == CIRCUIT_MODE_FEATURE
             else feature
             for feature in initial_device.features
@@ -619,7 +637,7 @@ async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
     async def refresh_after_mode_change() -> None:
         coordinator.data = {map_key: transitioned_device}
 
-    coordinator.async_request_refresh = AsyncMock(side_effect=refresh_after_mode_change)
+    coordinator.async_refresh = AsyncMock(side_effect=refresh_after_mode_change)
     entity = ViClimate(coordinator, map_key, "0")
 
     # Act: Apply temperature and a different HVAC mode in one climate action.
@@ -627,7 +645,7 @@ async def test_climate_sets_temperature_on_program_selected_by_requested_mode(
         await entity.async_set_temperature(temperature=21.0, hvac_mode=requested_mode)
 
     # Assert: Refresh before resolving the target temperature of the new program.
-    coordinator.async_request_refresh.assert_awaited_once()
+    coordinator.async_refresh.assert_awaited_once()
     assert [call.args[1] for call in coordinator.async_set_feature.await_args_list] == [
         CIRCUIT_MODE_FEATURE,
         f"heating.circuits.0.operating.programs.{requested_program}.temperature",
@@ -1127,9 +1145,20 @@ async def test_climate_heating_and_cooling_mode(
     coordinator.async_set_feature = AsyncMock(return_value=None)
     entity = ViClimate(coordinator, map_key, "0")
 
-    # Act: Read the mode, then select the combined mode.
+    # Act: Read the mode while active, then switch into it from standby.
     hvac_mode = entity.hvac_mode
     hvac_modes = entity.hvac_modes
+    coordinator.data = {
+        map_key: replace(
+            device,
+            features=[
+                replace(feature, value="standby")
+                if feature.name == CIRCUIT_MODE_FEATURE
+                else feature
+                for feature in device.features
+            ],
+        )
+    }
     with patch.object(entity, "async_write_ha_state"):
         await entity.async_set_hvac_mode(HVACMode.HEAT_COOL)
 
@@ -1186,3 +1215,242 @@ async def test_climate_clears_optimistic_temperature_when_later_mode_is_rejected
     assert error.value.translation_key == "command_rejected"
     assert entity.coordinator.async_set_feature.await_count == 2
     assert entity._optimistic_temp is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("refresh_succeeds", "refreshed_mode", "refreshed_program"),
+    [
+        pytest.param(False, "cooling", "normalCooling", id="refresh-failed"),
+        pytest.param(True, "heating", "normalHeating", id="stale-mode"),
+        pytest.param(True, "cooling", "normalHeating", id="stale-program-direction"),
+    ],
+)
+async def test_climate_set_temperature_aborts_when_mode_refresh_is_inconsistent(
+    mock_client: FixtureViClient,
+    refresh_succeeds: bool,
+    refreshed_mode: str,
+    refreshed_program: str,
+) -> None:
+    """Abort the temperature write rather than overwriting the wrong program."""
+    # Arrange: Start in heating mode with both heating and cooling options.
+    base_device = (await mock_client.get_full_installation_status("99999"))[0]
+    mode_constraints = next(
+        feature.constraints
+        for feature in base_device.features
+        if feature.name == CIRCUIT_MODE_FEATURE
+    )
+    assert mode_constraints is not None
+    initial_device = replace(
+        base_device,
+        features=[
+            replace(
+                feature,
+                value="heating",
+                constraints=replace(
+                    mode_constraints, options=("heating", "cooling", "standby")
+                ),
+            )
+            if feature.name == CIRCUIT_MODE_FEATURE
+            else feature
+            for feature in base_device.features
+        ],
+    )
+    refreshed_device = replace(
+        initial_device,
+        features=[
+            replace(feature, value=refreshed_mode)
+            if feature.name == CIRCUIT_MODE_FEATURE
+            else replace(feature, value=refreshed_program)
+            if feature.name == ACTIVE_PROGRAM_FEATURE
+            else feature
+            for feature in initial_device.features
+        ],
+    )
+    map_key = f"{initial_device.gateway_serial}_{initial_device.id}"
+    coordinator = MagicMock()
+    coordinator.data = {map_key: initial_device}
+    coordinator.last_update_success = True
+    coordinator.is_device_available.return_value = True
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+
+    async def fake_refresh() -> None:
+        coordinator.last_update_success = refresh_succeeds
+        coordinator.data = {map_key: refreshed_device}
+
+    coordinator.async_refresh = AsyncMock(side_effect=fake_refresh)
+    entity = ViClimate(coordinator, map_key, "0")
+
+    # Act and assert: Fail after the mode write without writing the heating setpoint.
+    with (
+        pytest.raises(HomeAssistantError) as error,
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        await entity.async_set_temperature(temperature=22.0, hvac_mode=HVACMode.COOL)
+
+    assert error.value.translation_key == "temperature_change_failed"
+    coordinator.async_refresh.assert_awaited_once()
+    assert [call.args[1] for call in coordinator.async_set_feature.await_args_list] == [
+        CIRCUIT_MODE_FEATURE
+    ]
+
+
+@pytest.mark.asyncio
+async def test_climate_clears_optimistic_temperature_on_cancellation(
+    mock_client: FixtureViClient,
+) -> None:
+    """Clear the optimistic temperature if a write task is cancelled."""
+    # Arrange: Cancel the coordinator write mid-flight.
+    entity = await _create_hvac_action_entity(mock_client, {}, frozenset())
+    entity.coordinator.async_set_feature = AsyncMock(
+        side_effect=asyncio.CancelledError()
+    )
+
+    # Act and assert: Cancellation propagates and the real temperature stays visible.
+    with (
+        pytest.raises(asyncio.CancelledError),
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        await entity.async_set_temperature(temperature=25.0)
+
+    assert entity._optimistic_temp is None
+    assert entity.native_target_temperature == 20.0
+
+
+@pytest.mark.asyncio
+async def test_climate_preserves_oauth_reauth_error_on_temperature_write(
+    mock_client: FixtureViClient,
+) -> None:
+    """Preserve OAuth reauth errors instead of wrapping them as write failures."""
+    # Arrange: Raise an HA OAuth reauth error (translation_domain='homeassistant').
+    reauth_error = OAuth2TokenRequestReauthError(
+        request_info=MagicMock(),
+        history=(),
+        status=400,
+        message="Bad Request",
+        headers=MagicMock(),
+        domain=DOMAIN,
+    )
+    entity = await _create_hvac_action_entity(mock_client, {}, frozenset())
+    entity.coordinator.async_set_feature = AsyncMock(side_effect=reauth_error)
+
+    # Act and assert: Reauth error propagates unchanged and optimistic temp clears.
+    with (
+        pytest.raises(OAuth2TokenRequestReauthError) as raised,
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        await entity.async_set_temperature(temperature=25.0)
+
+    assert raised.value is reauth_error
+    assert entity._optimistic_temp is None
+
+
+@pytest.mark.asyncio
+async def test_climate_off_preserves_dhw_and_skips_redundant_writes(
+    mock_client: FixtureViClient,
+) -> None:
+    """Keep hot water active when turning off a combined-mode circuit and skip no-ops."""
+    # Arrange: Use the legacy CU401B fixture offering dhw, dhwAndHeating, standby.
+    cu_device = (
+        await FixtureViClient("Vitocal300G-CU401B").get_full_installation_status(
+            "99999"
+        )
+    )[0]
+    map_key = f"{cu_device.gateway_serial}_{cu_device.id}"
+    coordinator = MagicMock(data={map_key: cu_device})
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    entity = ViClimate(coordinator, map_key, "1")
+    assert entity.hvac_mode == HVACMode.HEAT
+
+    # Act: Turn off the heating circuit from dhwAndHeating.
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_hvac_mode(HVACMode.OFF)
+
+    # Assert: Selects 'dhw' so domestic hot water stays active.
+    coordinator.async_set_feature.assert_awaited_once_with(
+        map_key, "heating.circuits.1.operating.modes.active", "dhw"
+    )
+
+    # Act: Turning off while already in 'dhw' (HVACMode.OFF) is a no-op.
+    coordinator.async_set_feature.reset_mock()
+    coordinator.data = {
+        map_key: replace(
+            cu_device,
+            features=[
+                replace(feature, value="dhw")
+                if feature.name == "heating.circuits.1.operating.modes.active"
+                else feature
+                for feature in cu_device.features
+            ],
+        )
+    }
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_set_hvac_mode(HVACMode.OFF)
+
+    # Assert: Never overwrites 'dhw' with 'standby'.
+    coordinator.async_set_feature.assert_not_awaited()
+
+    # Act and assert: Reject a mode absent from reported options; fall back without constraints.
+    with pytest.raises(ServiceValidationError) as error:
+        await entity.async_set_hvac_mode(HVACMode.COOL)
+    assert error.value.translation_key == "unsupported_mode"
+
+    device_no_constraints = replace(
+        (await mock_client.get_full_installation_status("99999"))[0],
+        features=[
+            replace(feature, constraints=None)
+            if feature.name == CIRCUIT_MODE_FEATURE
+            else feature
+            for feature in (await mock_client.get_full_installation_status("99999"))[
+                0
+            ].features
+        ],
+    )
+    fallback_key = f"{device_no_constraints.gateway_serial}_{device_no_constraints.id}"
+    fallback_coord = MagicMock(data={fallback_key: device_no_constraints})
+    fallback_coord.async_set_feature = AsyncMock(return_value=None)
+    fallback_entity = ViClimate(fallback_coord, fallback_key, "0")
+    with patch.object(fallback_entity, "async_write_ha_state"):
+        await fallback_entity.async_set_hvac_mode(HVACMode.OFF)
+    fallback_coord.async_set_feature.assert_awaited_once_with(
+        fallback_key, CIRCUIT_MODE_FEATURE, "standby"
+    )
+
+
+@pytest.mark.asyncio
+async def test_climate_turn_on_off_features_update_dynamically(
+    mock_client: FixtureViClient,
+) -> None:
+    """Compute TURN_ON/TURN_OFF from the latest mode options rather than caching them."""
+    # Arrange: Start with only heating mode available (no OFF mode).
+    base_device = (await mock_client.get_full_installation_status("99999"))[0]
+    mode_constraints = next(
+        feature.constraints
+        for feature in base_device.features
+        if feature.name == CIRCUIT_MODE_FEATURE
+    )
+    assert mode_constraints is not None
+    heating_only = replace(
+        base_device,
+        features=[
+            replace(
+                feature,
+                constraints=replace(mode_constraints, options=("heating",)),
+            )
+            if feature.name == CIRCUIT_MODE_FEATURE
+            else feature
+            for feature in base_device.features
+        ],
+    )
+    map_key = f"{base_device.gateway_serial}_{base_device.id}"
+    coordinator = MagicMock(data={map_key: heating_only})
+    entity = ViClimate(coordinator, map_key, "0")
+
+    assert not (entity.supported_features & ClimateEntityFeature.TURN_OFF)
+
+    # Act: Update coordinator data to expose standby as well.
+    coordinator.data = {map_key: base_device}
+
+    # Assert: TURN_ON and TURN_OFF are now advertised dynamically.
+    assert entity.supported_features & ClimateEntityFeature.TURN_ON
+    assert entity.supported_features & ClimateEntityFeature.TURN_OFF
