@@ -189,12 +189,32 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
                 return ordered_list_item_to_percentage(levels, level)
         return None
 
-    async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Switch to the operating mode of the preset."""
+    def _resolve_preset_api_mode(self, preset_mode: str) -> str:
+        """Resolve a preset name to a writable non-standby API mode."""
         modes = {api_value_to_option_key(mode): mode for mode in self._api_modes()}
         mode = modes.get(preset_mode)
         if mode is None or mode == MODE_STANDBY:
             raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+        return mode
+
+    async def _async_exit_standby_quick_mode(self) -> None:
+        """Clear the standby quick mode unless it is already inactive."""
+        if not self._has_standby_quick_mode():
+            return
+        standby = self._get_feature(FEATURE_STANDBY_QUICK_MODE)
+        if standby and get_feature_bool_value(standby.value) is False:
+            return
+        await self._async_write_feature(
+            FEATURE_STANDBY_QUICK_MODE,
+            False,
+            ExceptionTranslationKey.MODE_CHANGE_FAILED,
+            lambda: None,
+        )
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Switch to the operating mode of the preset."""
+        mode = self._resolve_preset_api_mode(preset_mode)
+        await self._async_exit_standby_quick_mode()
         await self._async_set_mode(mode)
 
     async def async_turn_on(
@@ -204,24 +224,46 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
         **kwargs: Any,
     ) -> None:
         """Leave standby, optionally with a level or preset."""
+        resolved_mode = (
+            self._resolve_preset_api_mode(preset_mode)
+            if preset_mode is not None
+            else None
+        )
+        if percentage is not None and percentage > 0 and not self._levels():
+            raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+        if percentage == 0 and (
+            resolved_mode is not None
+            or not (self._has_standby_quick_mode() or MODE_STANDBY in self._api_modes())
+        ):
+            raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+        if (
+            resolved_mode is not None
+            and percentage is not None
+            and resolved_mode != MODE_PERMANENT
+        ):
+            raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+
+        if percentage == 0:
+            await self.async_turn_off()
+            return
+
+        if percentage is not None:
+            await self.async_set_percentage(percentage)
+            return
+
+        if preset_mode is not None:
+            await self.async_set_preset_mode(preset_mode)
+            return
+
         if self._has_standby_quick_mode():
-            await self._async_write_feature(
-                FEATURE_STANDBY_QUICK_MODE,
-                False,
-                ExceptionTranslationKey.MODE_CHANGE_FAILED,
-                lambda: None,
-            )
-        elif self._api_mode() == MODE_STANDBY and preset_mode is None:
+            await self._async_exit_standby_quick_mode()
+        elif self._api_mode() == MODE_STANDBY:
             modes = [mode for mode in self._api_modes() if mode != MODE_STANDBY]
             if not modes:
                 raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
             await self._async_set_mode(
                 MODE_VENTILATION if MODE_VENTILATION in modes else modes[0]
             )
-        if preset_mode is not None:
-            await self.async_set_preset_mode(preset_mode)
-        if percentage is not None:
-            await self.async_set_percentage(percentage)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Switch the device to standby."""
@@ -245,6 +287,7 @@ class ViClimateFan(ViClimateEntity, FanEntity):  # pyright: ignore[reportIncompa
         levels = self._levels()
         if not levels:
             raise home_assistant_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+        await self._async_exit_standby_quick_mode()
         if self._api_mode() != MODE_PERMANENT and MODE_PERMANENT in self._api_modes():
             await self._async_set_mode(MODE_PERMANENT)
         await self._async_run_command(

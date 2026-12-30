@@ -309,3 +309,248 @@ async def test_fan_replaces_the_mode_select(hass: HomeAssistant) -> None:
     # Assert: The fan replaces the select.
     assert registry.async_get(select.entity_id) is None
     assert hass.states.get(VITOAIR_FAN) is not None
+
+
+@pytest.mark.asyncio
+async def test_fan_turn_on_validates_arguments_before_writing(
+    hass: HomeAssistant,
+) -> None:
+    """Reject invalid turn_on arguments without mutating standby state first."""
+    # Arrange: Put Vitovent (no speed levels) into standby mode.
+    vitovent_client, vitovent_write, _ = _spy_client("Vitocal333G-with-Vitovent300F")
+    await _setup_integration(hass, vitovent_client)
+    await _call(hass, SERVICE_TURN_OFF, {"entity_id": VITOVENT_FAN})
+    vitovent_write.reset_mock()
+
+    # Act and assert: Requesting a percentage fails upfront with zero writes.
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(
+            hass,
+            SERVICE_TURN_ON,
+            {"entity_id": VITOVENT_FAN, ATTR_PERCENTAGE: 50},
+        )
+    assert error.value.translation_key == "unsupported_mode"
+    vitovent_write.assert_not_awaited()
+
+    # Arrange: Build Vitopure in standby quick mode and Vitoair without standby.
+    vitopure_device = (
+        await FixtureViClient("Vitopure350").get_full_installation_status("99999")
+    )[0]
+    vitopure_coord = MagicMock(data={"device": vitopure_device})
+    vitopure_coord.async_set_feature = AsyncMock(return_value=None)
+    vitopure_entity = ViClimateFan(vitopure_coord, "device")
+
+    with pytest.raises(HomeAssistantError) as error:
+        await vitopure_entity.async_turn_on(preset_mode="invalid_preset")
+    assert error.value.translation_key == "unsupported_mode"
+    vitopure_coord.async_set_feature.assert_not_awaited()
+
+    vitoair_device = (
+        await FixtureViClient("VitoairFs300E").get_full_installation_status("99999")
+    )[0]
+    vitoair_coord = MagicMock(data={"device": vitoair_device})
+    vitoair_coord.async_set_feature = AsyncMock(return_value=None)
+    vitoair_entity = ViClimateFan(vitoair_coord, "device")
+
+    with pytest.raises(HomeAssistantError) as error:
+        await vitoair_entity.async_turn_on(percentage=0)
+    assert error.value.translation_key == "unsupported_mode"
+    vitoair_coord.async_set_feature.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fan_exits_standby_quick_mode_on_speed_and_skips_redundant_turn_on(
+    hass: HomeAssistant,
+) -> None:
+    """Exit Vitopure standby quick mode when setting speed, and skip no-op turn_on."""
+    # Arrange: Set up Vitopure 350 starting in standby quick mode.
+    client, set_feature, run_command = _spy_client("Vitopure350")
+    await _setup_integration(hass, client)
+    state = hass.states.get(VITOPURE_FAN)
+    assert state is not None
+    assert state.state == "off"
+
+    # Act: Set percentage directly from standby.
+    await _call(
+        hass,
+        SERVICE_SET_PERCENTAGE,
+        {"entity_id": VITOPURE_FAN, ATTR_PERCENTAGE: 75},
+    )
+
+    # Assert: Standby is cleared, mode switches to permanent, level command runs.
+    written = [(call.args[1].name, call.args[2]) for call in set_feature.call_args_list]
+    assert written == [
+        ("ventilation.quickmodes.standby.active", False),
+        (FEATURE_MODE, "permanent"),
+    ]
+    run_command.assert_awaited_once()
+
+    # Act: Turn on (clearing standby), then turn on again while already running.
+    await _call(hass, SERVICE_TURN_ON, {"entity_id": VITOPURE_FAN})
+    state = hass.states.get(VITOPURE_FAN)
+    assert state is not None
+    assert state.state == "on"
+
+    set_feature.reset_mock()
+    await _call(hass, SERVICE_TURN_ON, {"entity_id": VITOPURE_FAN})
+    set_feature.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fan_exits_standby_quick_mode_on_preset_and_handles_zero_turn_on(
+    hass: HomeAssistant,
+) -> None:
+    """Exit standby quick mode on preset changes and do not toggle on percentage=0."""
+    # Arrange: Set up Vitopure 350 starting in standby quick mode.
+    client, set_feature, _run_command = _spy_client("Vitopure350")
+    await _setup_integration(hass, client)
+
+    # Act: Calling turn_on(percentage=0) turns off without clearing standby first.
+    await _call(
+        hass,
+        SERVICE_TURN_ON,
+        {"entity_id": VITOPURE_FAN, ATTR_PERCENTAGE: 0},
+    )
+    assert [
+        (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
+    ] == [
+        ("ventilation.quickmodes.standby.active", True),
+    ]
+
+    # Act: Selecting a preset from standby clears standby quick mode first.
+    set_feature.reset_mock()
+    await _call(
+        hass,
+        SERVICE_SET_PRESET_MODE,
+        {"entity_id": VITOPURE_FAN, ATTR_PRESET_MODE: "ventilation"},
+    )
+    assert [
+        (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
+    ] == [
+        ("ventilation.quickmodes.standby.active", False),
+        (FEATURE_MODE, "ventilation"),
+    ]
+    state = hass.states.get(VITOPURE_FAN)
+    assert state is not None
+    assert state.state == "on"
+
+
+@pytest.mark.asyncio
+async def test_fan_turn_on_with_percentage_avoids_double_mode_write() -> None:
+    """Go straight to permanent mode when turning on with a speed from standby."""
+    # Arrange: Give Vitoair (which has levels) a standby mode and start in standby.
+    base_device = (
+        await FixtureViClient("VitoairFs300E").get_full_installation_status("99999")
+    )[0]
+    mode_feature = base_device.get_feature(FEATURE_MODE)
+    assert mode_feature is not None
+    assert mode_feature.constraints is not None
+    assert mode_feature.constraints.options is not None
+    standby_device = replace(
+        base_device,
+        features=[
+            replace(
+                feature,
+                value="standby",
+                constraints=replace(
+                    mode_feature.constraints,
+                    options=(*mode_feature.constraints.options, "standby"),
+                ),
+            )
+            if feature.name == FEATURE_MODE
+            else feature
+            for feature in base_device.features
+        ],
+    )
+    coordinator = MagicMock(data={"device": standby_device})
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    coordinator.async_run_command = AsyncMock(return_value=None)
+    entity = ViClimateFan(coordinator, "device")
+
+    # Act: Turn on with a percentage from standby.
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_turn_on(percentage=50)
+
+    # Assert: Writes only permanent mode (not ventilation then permanent) + setLevel.
+    assert [
+        (call.args[1], call.args[2])
+        for call in coordinator.async_set_feature.await_args_list
+    ] == [(FEATURE_MODE, "permanent")]
+    coordinator.async_run_command.assert_awaited_once()
+
+    # Act: Turn on with permanent preset and percentage (compatible, single mode write).
+    coordinator.async_set_feature.reset_mock()
+    coordinator.async_run_command.reset_mock()
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_turn_on(preset_mode="permanent", percentage=75)
+    assert [
+        (call.args[1], call.args[2])
+        for call in coordinator.async_set_feature.await_args_list
+    ] == [(FEATURE_MODE, "permanent")]
+    coordinator.async_run_command.assert_awaited_once()
+
+    # Act and assert: Reject conflicting preset + percentage combinations upfront.
+    coordinator.async_set_feature.reset_mock()
+    coordinator.async_run_command.reset_mock()
+    with pytest.raises(HomeAssistantError) as conflict_error:
+        await entity.async_turn_on(preset_mode="ventilation", percentage=75)
+    assert conflict_error.value.translation_key == "unsupported_mode"
+    with pytest.raises(HomeAssistantError) as zero_conflict_error:
+        await entity.async_turn_on(preset_mode="permanent", percentage=0)
+    assert zero_conflict_error.value.translation_key == "unsupported_mode"
+    coordinator.async_set_feature.assert_not_awaited()
+    coordinator.async_run_command.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fan_standby_quick_mode_handles_preset_and_percentage_combinations(
+    hass: HomeAssistant,
+) -> None:
+    """Apply compatible preset+percentage once and reject conflicts on Vitopure."""
+    # Arrange: Set up Vitopure 350 starting in standby quick mode.
+    client, set_feature, run_command = _spy_client("Vitopure350")
+    await _setup_integration(hass, client)
+
+    # Act and assert: Conflicting combinations fail with zero writes.
+    with pytest.raises(HomeAssistantError) as conflict_error:
+        await _call(
+            hass,
+            SERVICE_TURN_ON,
+            {
+                "entity_id": VITOPURE_FAN,
+                ATTR_PRESET_MODE: "ventilation",
+                ATTR_PERCENTAGE: 75,
+            },
+        )
+    assert conflict_error.value.translation_key == "unsupported_mode"
+    with pytest.raises(HomeAssistantError) as zero_error:
+        await _call(
+            hass,
+            SERVICE_TURN_ON,
+            {
+                "entity_id": VITOPURE_FAN,
+                ATTR_PRESET_MODE: "ventilation",
+                ATTR_PERCENTAGE: 0,
+            },
+        )
+    assert zero_error.value.translation_key == "unsupported_mode"
+    set_feature.assert_not_awaited()
+    run_command.assert_not_awaited()
+
+    # Act: Compatible permanent + percentage clears standby once and sets level.
+    await _call(
+        hass,
+        SERVICE_TURN_ON,
+        {
+            "entity_id": VITOPURE_FAN,
+            ATTR_PRESET_MODE: "permanent",
+            ATTR_PERCENTAGE: 75,
+        },
+    )
+    assert [
+        (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
+    ] == [
+        ("ventilation.quickmodes.standby.active", False),
+        (FEATURE_MODE, "permanent"),
+    ]
+    run_command.assert_awaited_once()
