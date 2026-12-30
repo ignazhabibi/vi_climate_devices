@@ -4,7 +4,6 @@ import asyncio
 import logging
 from dataclasses import replace
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,20 +25,58 @@ from pytest_homeassistant.common import (
 from vi_api_client import (
     Device,
     Feature,
+    Gateway,
     GatewayDeviceRefreshResult,
+    Installation,
     ViAuthError,
     ViClient,
     ViConnectionError,
     ViError,
+    ViRateLimitError,
 )
 
 from custom_components.vi_climate_devices.const import DOMAIN
 from custom_components.vi_climate_devices.coordinator import (
+    INVENTORY_INTERVAL,
+    INVENTORY_RETRY_INTERVAL,
     ViClimateDataUpdateCoordinator,
 )
 from custom_components.vi_climate_devices.number import ViClimateNumber
 from custom_components.vi_climate_devices.select import ViClimateSelect
 from custom_components.vi_climate_devices.switch import ViClimateSwitch
+
+
+def _stub_inventory(client: ViClient, devices: list[Device]) -> None:
+    """Stub installation, gateway, and device listing for the supplied devices."""
+    installations_by_id: dict[str, Installation] = {}
+    gateways_by_key: dict[tuple[str, str], Gateway] = {}
+    devices_by_gateway: dict[tuple[str, str], list[Device]] = {}
+    for device in devices:
+        installations_by_id.setdefault(
+            device.installation_id,
+            Installation(id=device.installation_id, description="", alias=""),
+        )
+        key = (device.installation_id, device.gateway_serial)
+        gateways_by_key.setdefault(
+            key,
+            Gateway(
+                serial=device.gateway_serial,
+                version="1.0",
+                status="Online",
+                installation_id=device.installation_id,
+            ),
+        )
+        devices_by_gateway.setdefault(key, []).append(device)
+
+    client.get_installations = AsyncMock(
+        return_value=list(installations_by_id.values())
+    )
+    client.get_gateways = AsyncMock(return_value=list(gateways_by_key.values()))
+    client.get_devices = AsyncMock(
+        side_effect=lambda installation_id, gateway_serial: list(
+            devices_by_gateway.get((installation_id, gateway_serial), [])
+        )
+    )
 
 
 def _build_coordinator(
@@ -66,12 +103,7 @@ async def test_data_coordinator_merges_new_devices_from_daily_inventory(
     # Arrange: A previously known device is absent from a successful fresh inventory.
     retained_device = _build_device(device_id="device-0", gateway_serial="gw-main")
     discovered_device = _build_device(device_id="device-1", gateway_serial="gw-new")
-    mock_client.get_installations = AsyncMock(
-        return_value=[SimpleNamespace(id="installation-1")]
-    )
-    mock_client.get_full_installation_status = AsyncMock(
-        return_value=[discovered_device]
-    )
+    _stub_inventory(mock_client, [discovered_device])
     mock_client.refresh_gateway_devices = AsyncMock(
         side_effect=[
             _refresh_result([retained_device]),
@@ -91,7 +123,8 @@ async def test_data_coordinator_merges_new_devices_from_daily_inventory(
         "gw-new_device-1": discovered_device,
     }
     mock_client.get_installations.assert_awaited_once()
-    mock_client.get_full_installation_status.assert_awaited_once_with("installation-1")
+    mock_client.get_gateways.assert_awaited_once()
+    mock_client.get_devices.assert_awaited_once_with("installation-1", "gw-new")
 
 
 def _build_device(
@@ -332,12 +365,9 @@ async def test_data_coordinator_discovers_devices_and_filters_ignored_ids(
         gateway_serial="gw-ignored",
         model_id="Gateway",
     )
-    mock_client.get_installations = AsyncMock(
-        return_value=[SimpleNamespace(id="installation-1")]
-    )
-    mock_client.get_full_installation_status = AsyncMock(
-        return_value=[active_device, ignored_device]
-    )
+    _stub_inventory(mock_client, [active_device, ignored_device])
+    mock_client.get_full_installation_status = AsyncMock()
+    mock_client.refresh_device = AsyncMock()
     mock_client.refresh_gateway_devices = AsyncMock(
         return_value=_refresh_result([active_device])
     )
@@ -346,9 +376,11 @@ async def test_data_coordinator_discovers_devices_and_filters_ignored_ids(
     # Act: Run the first coordinator refresh with discovery enabled.
     result = await coordinator._async_update_data()
 
-    # Assert: Only the real device survives discovery and is tracked for updates.
+    # Assert: Only the real device survives discovery without per-device feature fetches.
     assert result == {"gw-main_device-0": active_device}
     assert coordinator._known_devices == [active_device]
+    mock_client.get_full_installation_status.assert_not_awaited()
+    mock_client.refresh_device.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -687,12 +719,7 @@ async def test_confirmed_write_survives_partial_failure_and_recovery(
     recovered_device = _build_curve_device(slope=1.3, shift=0.0)
     other_device = replace(initial_device, id="device-1")
     other_written_device = replace(written_device, id="device-1")
-    mock_client.get_installations = AsyncMock(
-        return_value=[SimpleNamespace(id="installation-1")]
-    )
-    mock_client.get_full_installation_status = AsyncMock(
-        return_value=[initial_device, other_device]
-    )
+    _stub_inventory(mock_client, [initial_device, other_device])
     mock_client.refresh_gateway_devices = AsyncMock(
         return_value=_refresh_result([initial_device, other_device])
     )
@@ -760,12 +787,7 @@ async def test_refresh_waits_for_write_and_polls_confirmed_device(
     initial_device = _build_curve_device(slope=0.7, shift=0.0)
     written_device = _build_curve_device(slope=1.2, shift=0.0)
     other_device = replace(initial_device, id="device-1")
-    mock_client.get_installations = AsyncMock(
-        return_value=[SimpleNamespace(id="installation-1")]
-    )
-    mock_client.get_full_installation_status = AsyncMock(
-        return_value=[initial_device, other_device]
-    )
+    _stub_inventory(mock_client, [initial_device, other_device])
     mock_client.refresh_gateway_devices = AsyncMock(
         return_value=_refresh_result([initial_device, other_device])
     )
@@ -1062,12 +1084,7 @@ async def test_write_after_full_outage_preserves_availability_until_poll(
     initial_device = _build_curve_device(slope=0.7, shift=0.0)
     other_device = replace(initial_device, id="device-1")
     written_device = _build_curve_device(slope=1.2, shift=0.0)
-    mock_client.get_installations = AsyncMock(
-        return_value=[SimpleNamespace(id="installation-1")]
-    )
-    mock_client.get_full_installation_status = AsyncMock(
-        return_value=[initial_device, other_device]
-    )
+    _stub_inventory(mock_client, [initial_device, other_device])
     mock_client.refresh_gateway_devices = AsyncMock(
         side_effect=_successful_gateway_refresh
     )
@@ -1140,6 +1157,216 @@ async def test_write_after_full_outage_preserves_availability_until_poll(
 
         # Assert: Both entities are available again.
         assert observed_states[-1] == (True, True, 1.2)
+    finally:
+        remove_listener()
+        await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_periodic_inventory_failure_keeps_known_devices_polling_with_backoff(
+    hass: HomeAssistant, mock_client, freezer
+) -> None:
+    """Transient 24h inventory failures keep known devices online and back off."""
+    # Arrange: One known device is healthy while the 24h inventory fails transiently.
+    known_device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    new_device = _build_device(device_id="device-1", gateway_serial="gw-new")
+    mock_client.get_installations = AsyncMock(
+        side_effect=ViConnectionError("discovery endpoint down")
+    )
+    mock_client.refresh_gateway_devices = AsyncMock(
+        return_value=_refresh_result([known_device])
+    )
+    coordinator = _build_coordinator(hass, mock_client)
+    coordinator._known_devices = [known_device]
+    coordinator._last_inventory_at = dt_util.utcnow() - INVENTORY_INTERVAL
+
+    # Act: Run the poll where the periodic inventory is due and fails.
+    first_data = await coordinator._async_update_data()
+
+    # Assert: The known device still refreshes and remains available.
+    assert first_data == {"gw-main_device-0": known_device}
+    assert coordinator.is_device_available("gw-main_device-0")
+    assert mock_client.get_installations.await_count == 1
+    assert mock_client.refresh_gateway_devices.await_count == 1
+
+    # Act: Run the next 90-second poll while the inventory retry backoff is active.
+    freezer.tick(timedelta(seconds=90))
+    second_data = await coordinator._async_update_data()
+
+    # Assert: Inventory is not retried early; regular polling continues.
+    assert second_data == {"gw-main_device-0": known_device}
+    assert mock_client.get_installations.await_count == 1
+    assert mock_client.refresh_gateway_devices.await_count == 2
+
+    # Act: Advance past the retry backoff and let inventory recover with a new device.
+    freezer.tick(INVENTORY_RETRY_INTERVAL)
+    _stub_inventory(mock_client, [known_device, new_device])
+    mock_client.refresh_gateway_devices = AsyncMock(
+        side_effect=[
+            _refresh_result([known_device]),
+            _refresh_result([new_device]),
+        ]
+    )
+    third_data = await coordinator._async_update_data()
+
+    # Assert: The retry merges the newly discovered device and resets the backoff.
+    assert third_data == {
+        "gw-main_device-0": known_device,
+        "gw-new_device-1": new_device,
+    }
+    assert coordinator._inventory_retry_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("inventory_error", "expected_exception"),
+    [
+        pytest.param(ViAuthError("revoked"), ConfigEntryAuthFailed, id="vi-auth-error"),
+        pytest.param(
+            _make_reauth_error(), OAuth2TokenRequestReauthError, id="oauth-reauth-error"
+        ),
+        pytest.param(
+            ViRateLimitError("limited", retry_after=600.0),
+            UpdateFailed,
+            id="rate-limit-error",
+        ),
+    ],
+)
+async def test_periodic_inventory_propagates_auth_and_rate_limit_errors(
+    hass: HomeAssistant,
+    mock_client,
+    inventory_error: Exception,
+    expected_exception: type[Exception],
+) -> None:
+    """Auth and rate-limit failures during periodic inventory abort immediately."""
+    # Arrange: A due periodic inventory hits an auth or rate-limit failure.
+    known_device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    mock_client.get_installations = AsyncMock(side_effect=inventory_error)
+    mock_client.refresh_gateway_devices = AsyncMock()
+    coordinator = _build_coordinator(hass, mock_client)
+    coordinator._known_devices = [known_device]
+    coordinator._last_inventory_at = dt_util.utcnow() - INVENTORY_INTERVAL
+
+    # Act and assert: The failure aborts before polling gateways.
+    with pytest.raises(expected_exception) as raised:
+        await coordinator._async_update_data()
+
+    mock_client.refresh_gateway_devices.assert_not_awaited()
+    if isinstance(inventory_error, ViRateLimitError):
+        assert isinstance(raised.value, UpdateFailed)
+        assert raised.value.retry_after == 600.0
+
+
+@pytest.mark.asyncio
+async def test_empty_inventory_waits_for_daily_interval_instead_of_polling_discovery(
+    hass: HomeAssistant, mock_client, freezer
+) -> None:
+    """An account with zero non-ignored devices does not re-run discovery every 90s."""
+    # Arrange: Initial discovery finds only an ignored gateway entry.
+    ignored_device = _build_device(
+        device_id="gateway", gateway_serial="gw-main", model_id="Gateway"
+    )
+    _stub_inventory(mock_client, [ignored_device])
+    coordinator = _build_coordinator(hass, mock_client)
+
+    # Act: Run initial discovery and a follow-up poll 90 seconds later.
+    first_data = await coordinator._async_update_data()
+    freezer.tick(timedelta(seconds=90))
+    second_data = await coordinator._async_update_data()
+
+    # Assert: Discovery ran once and was skipped on the 90-second poll.
+    assert first_data == {}
+    assert second_data == {}
+    mock_client.get_installations.assert_awaited_once()
+
+    # Act: Advance 24 hours and expose a real device in the account.
+    freezer.tick(INVENTORY_INTERVAL)
+    real_device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    _stub_inventory(mock_client, [real_device])
+    mock_client.refresh_gateway_devices = AsyncMock(
+        return_value=_refresh_result([real_device])
+    )
+    third_data = await coordinator._async_update_data()
+
+    # Assert: The periodic inventory runs after 24 hours and picks up the new device.
+    assert third_data == {"gw-main_device-0": real_device}
+    mock_client.get_installations.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("api_retry_after", "expected_retry_after"),
+    [
+        pytest.param(600.0, 600.0, id="honors-longer-retry-after"),
+        pytest.param(5.0, 90.0, id="clamps-short-retry-after-to-poll-interval"),
+        pytest.param(0.0, 90.0, id="clamps-zero-retry-after-to-poll-interval"),
+        pytest.param(None, None, id="preserves-missing-retry-after"),
+    ],
+)
+async def test_gateway_rate_limit_stops_remaining_gateways_and_forwards_retry_after(
+    hass: HomeAssistant,
+    mock_client,
+    api_retry_after: float | None,
+    expected_retry_after: float | None,
+) -> None:
+    """HTTP 429 aborts remaining gateway calls and passes retry_after to HA."""
+    # Arrange: Two gateways exist; the first returns a rate-limit error.
+    first_device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    second_device = _build_device(device_id="device-1", gateway_serial="gw-backup")
+    mock_client.refresh_gateway_devices = AsyncMock(
+        side_effect=ViRateLimitError("Rate Limit Exceeded", retry_after=api_retry_after)
+    )
+    coordinator = _build_coordinator(hass, mock_client)
+    coordinator._known_devices = [first_device, second_device]
+
+    # Act and assert: Only the first gateway is called and retry_after is forwarded.
+    with pytest.raises(UpdateFailed) as error:
+        await coordinator._async_update_data()
+
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "setup_not_ready"
+    assert error.value.retry_after == expected_retry_after
+    mock_client.refresh_gateway_devices.assert_awaited_once_with([first_device])
+
+
+@pytest.mark.asyncio
+async def test_coordinator_scheduler_waits_for_rate_limit_retry_after(
+    hass: HomeAssistant, mock_client, freezer
+) -> None:
+    """Home Assistant postpones the next poll until Retry-After has elapsed."""
+    # Arrange: A coordinator with an active listener hits HTTP 429 with Retry-After=600s.
+    known_device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    mock_client.refresh_gateway_devices = AsyncMock(
+        side_effect=ViRateLimitError("Rate Limit Exceeded", retry_after=600.0)
+    )
+    coordinator = _build_coordinator(hass, mock_client)
+    coordinator._known_devices = [known_device]
+    remove_listener = coordinator.async_add_listener(MagicMock())
+
+    try:
+        # Act: Trigger the rate-limited refresh, then advance past normal 90s cadence.
+        await coordinator.async_refresh()
+        assert mock_client.refresh_gateway_devices.await_count == 1
+
+        freezer.tick(timedelta(seconds=300))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        # Assert: No poll fires during the 600-second Retry-After window.
+        assert mock_client.refresh_gateway_devices.await_count == 1
+
+        # Act: Advance past the full 600-second Retry-After delay.
+        mock_client.refresh_gateway_devices.side_effect = None
+        mock_client.refresh_gateway_devices.return_value = _refresh_result(
+            [known_device]
+        )
+        freezer.tick(timedelta(seconds=305))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        # Assert: Polling resumes after the Retry-After window and recovers.
+        assert mock_client.refresh_gateway_devices.await_count == 2
+        assert coordinator.last_update_success
     finally:
         remove_listener()
         await coordinator.async_shutdown()

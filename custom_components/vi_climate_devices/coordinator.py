@@ -9,7 +9,10 @@ from datetime import datetime, timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import OAuth2TokenRequestError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 from vi_api_client import (
     Device,
@@ -19,6 +22,7 @@ from vi_api_client import (
     ViClient as ViessmannClient,
     ViCommandRejectedError,
     ViError,
+    ViRateLimitError,
     redact_sensitive,
 )
 
@@ -28,6 +32,7 @@ from .exceptions import config_entry_auth_failed, update_failed
 _LOGGER = logging.getLogger(__name__)
 
 INVENTORY_INTERVAL = timedelta(hours=24)
+INVENTORY_RETRY_INTERVAL = timedelta(hours=1)
 
 
 def device_key(device: Device) -> str:
@@ -57,9 +62,21 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.client = client
         self._known_devices: list[Device] = []
         self._last_inventory_at: datetime | None = None
+        self._inventory_retry_at: datetime | None = None
         self._failed_device_keys: set[str] = set()
         self._device_log_numbers: dict[str, int] = {}
         self._refresh_write_lock = asyncio.Lock()
+
+    def _rate_limit_retry_after(self, err: ViRateLimitError) -> float | None:
+        """Return a polling delay honoring Retry-After without speeding up polls."""
+        if err.retry_after is None:
+            return None
+        min_interval = (
+            self.update_interval.total_seconds()
+            if self.update_interval is not None
+            else 0.0
+        )
+        return max(err.retry_after, min_interval)
 
     def is_device_available(self, device_key: str) -> bool:
         """Return whether the most recent refresh succeeded for a device."""
@@ -181,7 +198,7 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     async def _perform_discovery(self) -> None:
         """Perform initial device discovery.
 
-        Fetches all installations and their devices/features to populate the
+        Fetches all installations and their non-ignored devices to populate the
         internal device registry.
 
         Raises:
@@ -191,12 +208,16 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         self._known_devices = await self.async_get_full_inventory()
         self._last_inventory_at = dt_util.utcnow()
+        self._inventory_retry_at = None
 
         if not self._known_devices:
             _LOGGER.warning("No devices found during discovery")
 
     async def async_get_full_inventory(self) -> list[Device]:
         """Return every non-ignored device in a complete account inventory.
+
+        Lists devices without reading their features so ignored devices incur
+        no feature requests and device outages stay isolated during polling.
 
         Raises:
             UpdateFailed: If the inventory cannot be completed.
@@ -206,6 +227,13 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             if not installations:
                 raise update_failed()
 
+            gateways = await self.client.get_gateways()
+            gateways_by_installation: dict[str, list[str]] = {}
+            for gateway in gateways:
+                gateways_by_installation.setdefault(gateway.installation_id, []).append(
+                    gateway.serial
+                )
+
             all_devices: list[Device] = []
             for installation in installations:
                 _LOGGER.debug(
@@ -213,15 +241,19 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         f"Fetching devices for installation ID: {installation.id}"
                     )
                 )
-                devices = await self.client.get_full_installation_status(
-                    installation.id
-                )
-                all_devices.extend(devices)
+                for gateway_serial in gateways_by_installation.get(installation.id, ()):
+                    devices = await self.client.get_devices(
+                        installation.id, gateway_serial
+                    )
+                    all_devices.extend(devices)
         except OAuth2TokenRequestError:
             raise
         except ViAuthError as err:
             _LOGGER.warning("Viessmann authentication failed during discovery: %s", err)
             raise config_entry_auth_failed() from err
+        except ViRateLimitError as err:
+            _LOGGER.warning("Viessmann discovery rate limited: %s", err)
+            raise update_failed(retry_after=self._rate_limit_retry_after(err)) from err
         except ViError as err:
             _LOGGER.warning("Viessmann discovery failed: %s", err)
             raise update_failed() from err
@@ -229,23 +261,42 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         return [device for device in all_devices if device.id not in IGNORED_DEVICES]
 
     async def _async_refresh_inventory(self) -> None:
-        """Merge a complete inventory into the retained polling device set."""
-        inventory = await self.async_get_full_inventory()
+        """Merge a complete inventory into the retained polling device set.
+
+        Transient inventory failures postpone the next inventory attempt so
+        healthy known devices keep polling on their regular cadence.
+        """
+        try:
+            inventory = await self.async_get_full_inventory()
+        except UpdateFailed as err:
+            if isinstance(err.__cause__, ViRateLimitError):
+                raise
+            self._inventory_retry_at = dt_util.utcnow() + INVENTORY_RETRY_INTERVAL
+            _LOGGER.debug(
+                "Continuing with known devices after periodic inventory failure"
+            )
+            return
+
         known_devices = {device_key(device): device for device in self._known_devices}
         for device in inventory:
             known_devices.setdefault(device_key(device), device)
         self._known_devices = list(known_devices.values())
         self._last_inventory_at = dt_util.utcnow()
+        self._inventory_retry_at = None
 
     def _is_inventory_due(self) -> bool:
         """Return whether a periodic complete account inventory is due."""
-        return self._last_inventory_at is not None and (
-            dt_util.utcnow() - self._last_inventory_at >= INVENTORY_INTERVAL
+        now = dt_util.utcnow()
+        if self._inventory_retry_at is not None:
+            return now >= self._inventory_retry_at
+        return (
+            self._last_inventory_at is not None
+            and now - self._last_inventory_at >= INVENTORY_INTERVAL
         )
 
     async def _async_ensure_inventory(self) -> None:
         """Populate initial devices or merge a due periodic inventory."""
-        if not self._known_devices:
+        if not self._known_devices and self._last_inventory_at is None:
             await self._perform_discovery()
         elif self._is_inventory_due():
             await self._async_refresh_inventory()
@@ -288,6 +339,15 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         err,
                     )
                     raise config_entry_auth_failed() from err
+
+                except ViRateLimitError as err:
+                    _LOGGER.warning(
+                        "Viessmann rate limited while refreshing gateway devices: %s",
+                        err,
+                    )
+                    raise update_failed(
+                        retry_after=self._rate_limit_retry_after(err)
+                    ) from err
 
                 except ViError as err:
                     for device in gateway_devices:

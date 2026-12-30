@@ -59,6 +59,12 @@ def config_entry_not_ready(
 
 def update_failed(
     key: ExceptionTranslationKey = ExceptionTranslationKey.SETUP_NOT_READY,
+    *,
+    retry_after: float | None = None,
 ) -> UpdateFailed:
     """Create a translated coordinator update error."""
-    return UpdateFailed(translation_domain=DOMAIN, translation_key=key)
+    return UpdateFailed(
+        translation_domain=DOMAIN,
+        translation_key=key,
+        retry_after=retry_after,
+    )

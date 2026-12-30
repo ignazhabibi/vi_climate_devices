@@ -61,6 +61,9 @@ section in `README.md`.
 - `main` is protected. Use short-lived branches and pull requests; never
   commit or merge directly to `main` without an explicitly confirmed emergency
   bypass.
+- Before creating a new branch, run `git fetch origin` and fast-forward local
+  `main` to `origin/main` so work starts from the latest merged state (for
+  example after Renovate PRs).
 - When a pull request implements an issue, include `Closes #<issue-number>` in
   its body so GitHub closes the issue when the pull request merges.
 - Stage only requested files. Before committing, show the files, summary, and

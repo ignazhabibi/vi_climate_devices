@@ -8,7 +8,14 @@ from homeassistant.components.sensor import SensorStateClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
-from vi_api_client import Device, Feature, FixtureViClient, GatewayDeviceRefreshResult
+from vi_api_client import (
+    Device,
+    Feature,
+    FixtureViClient,
+    Gateway,
+    GatewayDeviceRefreshResult,
+    Installation,
+)
 
 from custom_components.vi_climate_devices.const import (
     DOMAIN,
@@ -243,8 +250,23 @@ async def test_auto_discovery_unit_mapping(hass: HomeAssistant, mock_client):
 
     with (
         patch.object(
-            mock_client, "get_full_installation_status", return_value=[mock_device]
+            mock_client,
+            "get_installations",
+            return_value=[Installation(id="123", description="", alias="")],
         ),
+        patch.object(
+            mock_client,
+            "get_gateways",
+            return_value=[
+                Gateway(
+                    serial="mock_gateway",
+                    version="1.0",
+                    status="Online",
+                    installation_id="123",
+                )
+            ],
+        ),
+        patch.object(mock_client, "get_devices", return_value=[mock_device]),
         patch.object(
             mock_client,
             "refresh_gateway_devices",
@@ -333,8 +355,23 @@ async def test_decreasing_unknown_energy_is_not_a_counter(
 
     with (
         patch.object(
-            mock_client, "get_full_installation_status", return_value=[device]
+            mock_client,
+            "get_installations",
+            return_value=[Installation(id="123", description="", alias="")],
         ),
+        patch.object(
+            mock_client,
+            "get_gateways",
+            return_value=[
+                Gateway(
+                    serial="mock_gateway",
+                    version="1.0",
+                    status="Online",
+                    installation_id="123",
+                )
+            ],
+        ),
+        patch.object(mock_client, "get_devices", return_value=[device]),
         patch.object(
             mock_client,
             "refresh_gateway_devices",
