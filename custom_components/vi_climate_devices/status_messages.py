@@ -75,11 +75,21 @@ def is_heat_pump(device: Device) -> bool:
     """Return whether the device has a compressor.
 
     The status message codes are defined for Vitocal heat pumps only, so other
-    devices with status messages get no heat pump entities.
+    devices with status messages get no heat pump entities. An empty
+    ``heating.compressors.enabled`` list without numbered compressor instances
+    does not identify a heat pump.
     """
-    return any(
-        feature.name.startswith("heating.compressors.") for feature in device.features
-    )
+    prefix = "heating.compressors."
+    for feature in device.features:
+        if not feature.name.startswith(prefix):
+            continue
+        suffix = feature.name[len(prefix) :]
+        if suffix == "enabled":
+            if isinstance(feature.value, list) and feature.value:
+                return True
+        elif suffix.split(".", 1)[0].isdigit():
+            return True
+    return False
 
 
 def _parse_local_timestamp(value: JsonValue) -> datetime | None:

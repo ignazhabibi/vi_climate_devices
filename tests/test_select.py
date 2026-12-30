@@ -28,6 +28,7 @@ from custom_components.vi_climate_devices.select import (
     ViClimateSelect,
     _discover_selects,
 )
+from custom_components.vi_climate_devices.switch import _discover_switches
 
 # Heating circuit, DHW, and ventilation modes have no select; the battery
 # control mode of the Vitocharge Evolution 08 is a defined select.
@@ -402,3 +403,58 @@ async def test_select_updates_options_and_api_mapping_dynamically() -> None:
     coordinator.async_set_feature.assert_awaited_once_with(
         "device", SELECT_FEATURE, "newControlMode"
     )
+
+
+@pytest.mark.asyncio
+async def test_auto_discovered_select_and_switch_partition_by_options() -> None:
+    """Classify writable controls by advertised options so they never flap."""
+    # Arrange: Cover empty options, boolean-only options, and multi-mode enums
+    # whose current value happens to be boolean-like ("off").
+    device = (
+        await FixtureViClient(SELECT_FIXTURE).get_full_installation_status("99999")
+    )[0]
+    base_feature = device.get_feature(SELECT_FEATURE)
+    assert base_feature is not None
+    features = [
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.emptyOptions",
+            value="none",
+            constraints=FeatureConstraints(options=()),
+        ),
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.booleanControl",
+            value="on",
+            constraints=FeatureConstraints(options=("on", "off")),
+        ),
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.enumCurrentlyOff",
+            value="off",
+            constraints=FeatureConstraints(options=("off", "eco", "comfort")),
+        ),
+        dataclasses.replace(
+            base_feature,
+            name="heating.custom.modeControl",
+            value="auto",
+            constraints=FeatureConstraints(options=("auto", "manual")),
+        ),
+    ]
+    custom_device = dataclasses.replace(device, features=features)
+    coordinator = MagicMock(data={"device": custom_device})
+
+    # Act: Run both fallback discoverers on the same snapshot.
+    select_keys = [
+        entity.entity_description.key for entity in _discover_selects(coordinator)
+    ]
+    switch_keys = [
+        entity.entity_description.key for entity in _discover_switches(coordinator)
+    ]
+
+    # Assert: Multi-option enums stay selects even when "off"; boolean-only stays switch.
+    assert select_keys == [
+        "heating.custom.enumCurrentlyOff",
+        "heating.custom.modeControl",
+    ]
+    assert switch_keys == ["heating.custom.booleanControl"]

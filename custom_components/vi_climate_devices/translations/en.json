@@ -5,7 +5,7 @@
     "config": {
         "step": {
             "user": {
-                "title": "Connect to Viessmann Heat",
+                "title": "Connect to Viessmann Climate Devices",
                 "description": "Click the link below to authenticate with Viessmann."
             },
             "reauth_confirm": {

@@ -64,6 +64,7 @@ from .status_messages import (
 from .utils import (
     api_value_to_option_key,
     beautify_name,
+    get_feature_number_value,
     get_feature_string_value,
     is_feature_boolean_like,
     is_feature_ignored,
@@ -267,8 +268,10 @@ AUTO_DISCOVERED_UNITS: dict[str, tuple[SensorDeviceClass | None, str, bool]] = {
         True,
     ),
     "minute": (SensorDeviceClass.DURATION, UnitOfTime.MINUTES, True),
+    "minutes": (SensorDeviceClass.DURATION, UnitOfTime.MINUTES, True),
     "percent": (None, UnitOfRatio.PERCENTAGE, True),
     "rotationPerMinute": (None, REVOLUTIONS_PER_MINUTE, True),
+    "second": (SensorDeviceClass.DURATION, UnitOfTime.SECONDS, True),
     "seconds": (SensorDeviceClass.DURATION, UnitOfTime.SECONDS, True),
     "volt": (SensorDeviceClass.VOLTAGE, UnitOfElectricPotential.VOLT, True),
     "volumetricFlow": (
@@ -1822,7 +1825,7 @@ def _get_auto_discovery_description(feature: Feature) -> SensorEntityDescription
     if (
         device_class is None
         and state_class is None
-        and isinstance(feature.value, (int, float))
+        and get_feature_number_value(feature.value) is not None
     ):
         state_class = SensorStateClass.MEASUREMENT
 
@@ -1968,6 +1971,21 @@ class ViClimateSensor(ViClimateFeatureEntity, SensorEntity):
         self.entity_description = description
         self._unknown_enum_values: set[str] = set()
 
+    def _expects_numeric_value(self) -> bool:
+        """Return whether Home Assistant expects a numeric state for this sensor."""
+        desc = self.entity_description
+        if desc.device_class in (
+            SensorDeviceClass.DATE,
+            SensorDeviceClass.ENUM,
+            SensorDeviceClass.TIMESTAMP,
+        ):
+            return False
+        return (
+            desc.device_class is not None
+            or desc.state_class is not None
+            or desc.native_unit_of_measurement is not None
+        )
+
     @property
     def native_value(self) -> StateType:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return the state of the sensor."""
@@ -1976,6 +1994,8 @@ class ViClimateSensor(ViClimateFeatureEntity, SensorEntity):
             return None
         if self.entity_description.device_class is SensorDeviceClass.ENUM:
             return self._get_enum_state(feat)
+        if self._expects_numeric_value():
+            return get_feature_number_value(feat.value)
         return normalize_sensor_value(feat.value)
 
     def _get_enum_state(self, feature: Feature) -> str | None:

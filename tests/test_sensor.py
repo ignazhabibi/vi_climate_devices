@@ -4,7 +4,11 @@ import dataclasses
 from unittest.mock import MagicMock, patch
 
 import pytest
-from homeassistant.components.sensor import SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
@@ -1179,3 +1183,87 @@ async def test_vitocal_200a_devices_report_their_own_sensors(hass: HomeAssistant
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_numeric_sensor_returns_none_for_non_numeric_string_without_crashing(
+    hass: HomeAssistant, mock_client: FixtureViClient
+) -> None:
+    """Narrow numeric sensors to real numbers so SensorEntity.state never crashes."""
+    # Arrange: Put a non-numeric string on a temperature, plain text, and date sensor.
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    feature_name = "heating.sensors.temperature.outside"
+    base_feature = device.get_feature(feature_name)
+    assert base_feature is not None
+    device = dataclasses.replace(
+        device,
+        features=[dataclasses.replace(base_feature, value="error")],
+    )
+    coordinator = MagicMock(data={"device": device})
+    numeric_sensor = ViClimateSensor(
+        coordinator,
+        "device",
+        feature_name,
+        SensorEntityDescription(
+            key=feature_name,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement="°C",
+        ),
+    )
+    numeric_sensor.hass = hass
+    text_sensor = ViClimateSensor(
+        coordinator,
+        "device",
+        feature_name,
+        SensorEntityDescription(key=feature_name),
+    )
+    timestamp_sensor = ViClimateSensor(
+        coordinator,
+        "device",
+        feature_name,
+        SensorEntityDescription(
+            key=feature_name,
+            device_class=SensorDeviceClass.TIMESTAMP,
+        ),
+    )
+
+    # Act and assert: Numeric sensor reports unknown instead of raising ValueError.
+    assert numeric_sensor.native_value is None
+    assert numeric_sensor.state is None
+    assert text_sensor.native_value == "error"
+    assert timestamp_sensor.native_value == "error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("api_unit", "expected_unit"),
+    [
+        ("minutes", "min"),
+        ("second", "s"),
+    ],
+)
+async def test_auto_discovery_maps_minutes_and_second_units(
+    mock_client: FixtureViClient, api_unit: str, expected_unit: str
+) -> None:
+    """Map both singular and plural minute/second API units in auto-discovery."""
+    # Arrange: Create a read-only feature with the given API unit.
+    device = (await mock_client.get_full_installation_status("99999"))[0]
+    feature = Feature(
+        name="heating.custom.runtime",
+        value=15,
+        unit=api_unit,
+        is_enabled=True,
+        is_ready=True,
+    )
+    custom_device = dataclasses.replace(device, features=[feature])
+
+    # Act: Discover sensors for the synthetic feature.
+    entities = _discover_realtime_sensors(MagicMock(data={"device": custom_device}))
+
+    # Assert: Duration device class, unit, and measurement state class are applied.
+    assert len(entities) == 1
+    desc = entities[0].entity_description
+    assert desc.device_class == SensorDeviceClass.DURATION
+    assert desc.native_unit_of_measurement == expected_unit
+    assert desc.state_class == SensorStateClass.MEASUREMENT

@@ -8,7 +8,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
-from vi_api_client import Device, FeatureValue, FixtureViClient, JsonValue
+from vi_api_client import Device, Feature, FeatureValue, FixtureViClient, JsonValue
 
 from custom_components.vi_climate_devices.binary_sensor import (
     STATUS_BINARY_SENSOR_TYPES,
@@ -23,6 +23,7 @@ from custom_components.vi_climate_devices.status_messages import (
     HEAT_PUMP_STATE_CODES,
     STATUS_MESSAGES_FEATURE,
     get_heat_pump_state,
+    is_heat_pump,
     parse_status_messages,
 )
 
@@ -471,3 +472,76 @@ def test_parse_status_messages_skips_malformed_entries():
     assert get_heat_pump_state(messages) == "post_run"
     assert parse_status_messages(None) is None
     assert parse_status_messages({"entries": {"value": "broken"}}) is None
+
+
+@pytest.mark.parametrize(
+    ("features", "expected"),
+    [
+        pytest.param(
+            [
+                Feature(
+                    name="heating.compressors.enabled",
+                    value=[],
+                    unit=None,
+                    is_enabled=True,
+                    is_ready=True,
+                )
+            ],
+            False,
+            id="empty-enabled-list",
+        ),
+        pytest.param(
+            [
+                Feature(
+                    name="heating.compressors.enabled",
+                    value=["0"],
+                    unit=None,
+                    is_enabled=True,
+                    is_ready=True,
+                )
+            ],
+            True,
+            id="non-empty-enabled-list",
+        ),
+        pytest.param(
+            [
+                Feature(
+                    name="heating.compressors.enabled",
+                    value=[0],
+                    unit=None,
+                    is_enabled=True,
+                    is_ready=True,
+                )
+            ],
+            True,
+            id="non-empty-int-enabled-list",
+        ),
+        pytest.param(
+            [
+                Feature(
+                    name="heating.compressors.0.statistics.hours",
+                    value=100,
+                    unit="hour",
+                    is_enabled=True,
+                    is_ready=True,
+                )
+            ],
+            True,
+            id="numbered-compressor-instance",
+        ),
+    ],
+)
+def test_is_heat_pump_distinguishes_empty_enabled_list_from_real_compressors(
+    features: list[Feature], expected: bool
+) -> None:
+    """Do not classify a device as a heat pump from an empty enabled list alone."""
+    device = Device(
+        id="0",
+        gateway_serial="gw",
+        installation_id="inst",
+        model_id="Generic",
+        device_type="heating",
+        status="online",
+        features=features,
+    )
+    assert is_heat_pump(device) is expected

@@ -34,6 +34,78 @@
             "heating_circuit_program_temperature_numbered": {
                 "default": "mdi:thermometer"
             },
+            "heating_circuit_program_comfort_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_comfort_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_comfort_cooling_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_comfort_cooling_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_comfort_heating_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_comfort_heating_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_cooling_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_cooling_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_heating_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_normal_heating_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_cooling_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_cooling_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_heating_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_reduced_heating_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_cooling_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_cooling_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_heating_temperature": {
+                "default": "mdi:thermometer"
+            },
+            "heating_circuit_program_eco_heating_temperature_numbered": {
+                "default": "mdi:thermometer"
+            },
             "heating_circuit_temperature_limit_min": {
                 "default": "mdi:thermometer-low"
             },
