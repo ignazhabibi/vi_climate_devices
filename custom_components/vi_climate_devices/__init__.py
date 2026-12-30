@@ -64,7 +64,9 @@ async def async_setup_entry(
             )
         )
     except config_entry_oauth2_flow.ImplementationUnavailableError as err:
-        _LOGGER.warning("Viessmann OAuth implementation is unavailable: %s", err)
+        _LOGGER.warning(
+            "Viessmann OAuth implementation is unavailable (%s)", type(err).__name__
+        )
         raise config_entry_not_ready() from err
 
     session = config_entry_oauth2_flow.OAuth2Session(hass, entry, implementation)
@@ -73,10 +75,13 @@ async def async_setup_entry(
     try:
         await session.async_ensure_token_valid()
     except OAuth2TokenRequestReauthError as err:
-        _LOGGER.warning("Viessmann token refresh requires reauthentication: %s", err)
+        _LOGGER.warning(
+            "Viessmann token refresh requires reauthentication (%s)",
+            type(err).__name__,
+        )
         raise config_entry_auth_failed() from err
     except (OAuth2TokenRequestError, ClientError, TimeoutError) as err:
-        _LOGGER.warning("Viessmann token refresh failed: %s", err)
+        _LOGGER.warning("Viessmann token refresh failed (%s)", type(err).__name__)
         raise config_entry_not_ready() from err
 
     # Create the Auth Bridge
