@@ -10,6 +10,7 @@ import pytest
 from homeassistant.components.number import NumberEntityDescription
 from homeassistant.components.select import SelectEntityDescription
 from homeassistant.components.switch import SwitchEntityDescription
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -1384,3 +1385,137 @@ async def test_coordinator_scheduler_waits_for_rate_limit_retry_after(
     finally:
         remove_listener()
         await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["set_feature", "run_command"])
+async def test_write_auth_errors_start_reauth_flow_immediately(
+    hass: HomeAssistant, mock_client, operation: str
+) -> None:
+    """Start Home Assistant reauth immediately when a write hits ViAuthError."""
+    # Arrange: Set up the integration with a real config entry.
+    entry = MockConfigEntry(domain=DOMAIN, data={"client_id": "123", "token": "abc"})
+    entry.add_to_hass(hass)
+    mock_client.set_feature = AsyncMock(side_effect=ViAuthError("secret-token"))
+    mock_client.run_command = AsyncMock(side_effect=ViAuthError("secret-token"))
+
+    with (
+        patch(
+            "custom_components.vi_climate_devices.ViessmannClient",
+            return_value=mock_client,
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.async_get_config_entry_implementation",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+            return_value=None,
+        ),
+        patch("custom_components.vi_climate_devices.HAAuth"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        coordinator = entry.runtime_data
+        device_key, device = next(iter(coordinator.data.items()))
+        feature_name = device.features[0].name
+
+        # Act: Trigger an auth error on a write without waiting for the next poll.
+        write_coro = (
+            coordinator.async_set_feature(device_key, feature_name, 1)
+            if operation == "set_feature"
+            else coordinator.async_run_command(device_key, feature_name, "setLevel", {})
+        )
+        with pytest.raises(ConfigEntryAuthFailed):
+            await write_coro
+        await hass.async_block_till_done()
+
+        # Assert: A reauth flow is already in progress for the config entry.
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert any(
+            (context := flow.get("context")) is not None
+            and context.get("source") == SOURCE_REAUTH
+            and context.get("entry_id") == entry.entry_id
+            for flow in flows
+        )
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_coordinator_error_logs_omit_raw_exception_details(
+    hass: HomeAssistant, mock_client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log exception types without leaking raw client messages or URLs."""
+    # Arrange: Prepare a coordinator with one device and secret canary strings.
+    device = _build_device(device_id="device-0", gateway_serial="gw-main")
+    coordinator = _build_coordinator(hass, mock_client)
+    coordinator.data = {"gw-main_device-0": device}
+    coordinator._known_devices = [device]
+
+    with caplog.at_level(
+        logging.DEBUG, logger="custom_components.vi_climate_devices.coordinator"
+    ):
+        mock_client.set_feature = AsyncMock(
+            side_effect=ViAuthError("secret-write-token")
+        )
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator.async_set_feature(
+                "gw-main_device-0", device.features[0].name, 1
+            )
+
+        mock_client.run_command = AsyncMock(
+            side_effect=ViAuthError("secret-command-token")
+        )
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator.async_run_command(
+                "gw-main_device-0", device.features[0].name, "cmd", {}
+            )
+
+        mock_client.get_installations = AsyncMock(
+            side_effect=ViAuthError("secret-discovery-auth")
+        )
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator.async_get_full_inventory()
+
+        mock_client.get_installations = AsyncMock(
+            side_effect=ViRateLimitError("https://api.example/secret-rate-limit")
+        )
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_get_full_inventory()
+
+        mock_client.get_installations = AsyncMock(
+            side_effect=ViConnectionError("secret-discovery-error")
+        )
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_get_full_inventory()
+
+        mock_client.refresh_gateway_devices = AsyncMock(
+            side_effect=ViAuthError("secret-refresh-auth")
+        )
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator._async_update_data()
+
+        mock_client.refresh_gateway_devices = AsyncMock(
+            side_effect=ViRateLimitError("secret-refresh-rate-limit")
+        )
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
+
+    # Assert: No raw exception detail leaks while exception classes are logged.
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    for canary in (
+        "secret-write-token",
+        "secret-command-token",
+        "secret-discovery-auth",
+        "secret-rate-limit",
+        "secret-discovery-error",
+        "secret-refresh-auth",
+        "secret-refresh-rate-limit",
+    ):
+        assert canary not in logged
+    assert "ViAuthError" in logged
+    assert "ViRateLimitError" in logged
+    assert "ViConnectionError" in logged

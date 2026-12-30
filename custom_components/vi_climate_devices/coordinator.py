@@ -61,6 +61,7 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             name=f"{DOMAIN}_data",
             update_interval=update_interval or timedelta(seconds=90),
         )
+        self._config_entry = entry
         self.client = client
         self._known_devices: list[Device] = []
         self._last_inventory_at: datetime | None = None
@@ -149,6 +150,10 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 "Device #%s is unavailable (%s)", device_number, type(error).__name__
             )
 
+    def _start_reauth(self) -> None:
+        """Start Home Assistant reauthentication for the config entry."""
+        self._config_entry.async_start_reauth_if_available(self.hass)
+
     async def async_set_feature(
         self, device_key: str, feature_name: str, value: FeatureValue
     ) -> None:
@@ -171,8 +176,10 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 updated_device = await self.client.set_feature(device, feature, value)
             except ViAuthError as err:
                 _LOGGER.warning(
-                    "Viessmann authentication failed while writing a feature: %s", err
+                    "Viessmann authentication failed while writing a feature (%s)",
+                    type(err).__name__,
                 )
+                self._start_reauth()
                 raise config_entry_auth_failed() from err
             except ViCommandRejectedError as err:
                 _LOGGER.debug(
@@ -215,8 +222,10 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 )
             except ViAuthError as err:
                 _LOGGER.warning(
-                    "Viessmann authentication failed while running a command: %s", err
+                    "Viessmann authentication failed while running a command (%s)",
+                    type(err).__name__,
                 )
+                self._start_reauth()
                 raise config_entry_auth_failed() from err
             except ViCommandRejectedError as err:
                 _LOGGER.debug(
@@ -303,13 +312,16 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         except OAuth2TokenRequestError:
             raise
         except ViAuthError as err:
-            _LOGGER.warning("Viessmann authentication failed during discovery: %s", err)
+            _LOGGER.warning(
+                "Viessmann authentication failed during discovery (%s)",
+                type(err).__name__,
+            )
             raise config_entry_auth_failed() from err
         except ViRateLimitError as err:
-            _LOGGER.warning("Viessmann discovery rate limited: %s", err)
+            _LOGGER.warning("Viessmann discovery rate limited (%s)", type(err).__name__)
             raise update_failed(retry_after=self._rate_limit_retry_after(err)) from err
         except ViError as err:
-            _LOGGER.warning("Viessmann discovery failed: %s", err)
+            _LOGGER.warning("Viessmann discovery failed (%s)", type(err).__name__)
             raise update_failed() from err
 
         return [device for device in all_devices if device.id not in IGNORED_DEVICES]
@@ -389,15 +401,15 @@ class ViClimateDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 except ViAuthError as err:
                     _LOGGER.warning(
                         "Viessmann authentication failed while refreshing "
-                        "gateway devices: %s",
-                        err,
+                        "gateway devices (%s)",
+                        type(err).__name__,
                     )
                     raise config_entry_auth_failed() from err
 
                 except ViRateLimitError as err:
                     _LOGGER.warning(
-                        "Viessmann rate limited while refreshing gateway devices: %s",
-                        err,
+                        "Viessmann rate limited while refreshing gateway devices (%s)",
+                        type(err).__name__,
                     )
                     raise update_failed(
                         retry_after=self._rate_limit_retry_after(err)

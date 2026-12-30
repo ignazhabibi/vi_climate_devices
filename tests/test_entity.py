@@ -1,11 +1,14 @@
 """Tests for shared Viessmann entity behavior."""
 
+import logging
 from dataclasses import replace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientError
 from homeassistant.components.sensor import SensorEntityDescription
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 from vi_api_client import Device, Feature, FeatureValue, FixtureViClient
@@ -14,6 +17,7 @@ from custom_components.vi_climate_devices.const import DOMAIN
 from custom_components.vi_climate_devices.coordinator import (
     ViClimateDataUpdateCoordinator,
 )
+from custom_components.vi_climate_devices.exceptions import ExceptionTranslationKey
 from custom_components.vi_climate_devices.sensor import ViClimateSensor
 from custom_components.vi_climate_devices.water_heater import (
     FEATURE_MODE,
@@ -252,3 +256,86 @@ async def test_entity_names_number_only_repeated_components(
 
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            (
+                TimeoutError("https://iam.viessmann.com/secret-timeout"),
+                HomeAssistantError,
+                "number_change_failed",
+                "secret-timeout",
+            ),
+            id="oauth-timeout",
+        ),
+        pytest.param(
+            (
+                ClientError("https://iam.viessmann.com/secret-client-error"),
+                HomeAssistantError,
+                "number_change_failed",
+                "secret-client-error",
+            ),
+            id="oauth-client-error",
+        ),
+        pytest.param(
+            (
+                ValueError("Device secret-gw-serial_0 not found"),
+                ServiceValidationError,
+                "command_rejected",
+                "secret-gw-serial",
+            ),
+            id="validation-value-error",
+        ),
+    ],
+)
+async def test_entity_write_handles_transport_errors_and_redacts_logs(
+    hass: HomeAssistant,
+    mock_client,
+    caplog: pytest.LogCaptureFixture,
+    case: tuple[Exception, type[HomeAssistantError], str, str],
+) -> None:
+    """Translate OAuth transport errors and avoid logging raw exception text."""
+    # Arrange: Build an entity whose coordinator write raises the simulated error.
+    raised_error, expected_exception, expected_key, secret = case
+    device = _build_device()
+    device_key = "gw-main_device-0"
+    coordinator = ViClimateDataUpdateCoordinator(hass, MockConfigEntry(), mock_client)
+    coordinator.data = {device_key: device}
+    coordinator.async_set_feature = AsyncMock(side_effect=raised_error)
+    entity = ViClimateSensor(
+        coordinator,
+        device_key,
+        "heating.sensors.temperature.outside",
+        SensorEntityDescription(key="outside_temperature"),
+    )
+    cleared = False
+
+    def clear_optimistic() -> None:
+        nonlocal cleared
+        cleared = True
+
+    # Act and assert: Error is translated, optimistic state clears, logs stay safe.
+    with (
+        caplog.at_level(
+            logging.DEBUG, logger="custom_components.vi_climate_devices.entity"
+        ),
+        patch.object(entity, "async_write_ha_state"),
+        pytest.raises(expected_exception) as error,
+    ):
+        await entity._async_write_feature(
+            "heating.sensors.temperature.outside",
+            20.0,
+            ExceptionTranslationKey.NUMBER_CHANGE_FAILED,
+            clear_optimistic,
+        )
+
+    assert cleared is True
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == expected_key
+    assert error.value.__cause__ is raised_error
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert secret not in logged
+    assert type(raised_error).__name__ in logged

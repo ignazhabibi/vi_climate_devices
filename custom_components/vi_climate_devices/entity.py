@@ -8,6 +8,7 @@ from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -160,13 +161,12 @@ def async_remove_successor_entries(
 def describe_write_rejection(err: ValueError | ViCommandRejectedError) -> str:
     """Return a log-safe description of a rejected write.
 
-    A local validation error describes the requested value. The API's
-    rejection message can carry installation details, so only its reason is
-    logged.
+    Exception messages can carry installation details or gateway serials, so
+    only the rejection reason or exception type is logged.
     """
     if isinstance(err, ViCommandRejectedError):
         return f"reason={err.reason}"
-    return str(err)
+    return type(err).__name__
 
 
 class ViClimateEntity(CoordinatorEntity[ViClimateDataUpdateCoordinator]):
@@ -310,8 +310,10 @@ class ViClimateEntity(CoordinatorEntity[ViClimateDataUpdateCoordinator]):
                 describe_write_rejection(err),
             )
             raise service_validation_error(rejection_key) from err
-        except (HomeAssistantError, ViError) as err:
-            _LOGGER.debug("Unable to write a Viessmann feature: %s", err)
+        except (ClientError, HomeAssistantError, TimeoutError, ViError) as err:
+            _LOGGER.debug(
+                "Unable to write a Viessmann feature (%s)", type(err).__name__
+            )
             raise home_assistant_error(failure_key) from err
         finally:
             clear_optimistic_state()
