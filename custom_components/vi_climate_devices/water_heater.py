@@ -8,6 +8,7 @@ from typing import Any
 # TODO(HA 2026.10): Import WaterHeaterEntityFeature from
 # homeassistant.components.water_heater.const and drop the pyright ignore.
 from homeassistant.components.water_heater import (
+    ATTR_OPERATION_MODE,
     STATE_ECO,
     STATE_GAS,
     STATE_HEAT_PUMP,
@@ -26,8 +27,10 @@ from .entity import ViClimateEntity, async_setup_dynamic_entities
 from .exceptions import (
     ExceptionTranslationKey,
     home_assistant_error,
+    service_validation_error,
 )
 from .utils import (
+    align_value_to_constraints,
     get_feature_number_value,
     get_feature_string_options,
     get_feature_string_value,
@@ -140,20 +143,32 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
         self._availability_feature_names = (target_feature.name, FEATURE_MODE)
 
         self._attr_unique_id = f"{self._unique_id_prefix}-water_heater"
+        self._optimistic_temp: float | None = None
+        self._optimistic_mode: str | None = None
 
-        # Initialize constraints based on target temp feature
-        self._update_constraints(target_feature)
+    @property
+    def min_temp(self) -> float:
+        """Return the minimum target temperature from current constraints."""
+        feat = self._get_feature(self._target_feature_name)
+        if feat and feat.constraints and feat.constraints.min is not None:
+            return feat.constraints.min
+        return super().min_temp
 
-    def _update_constraints(self, feature: Feature | None) -> None:
-        """Extract min/max/step from target temp command."""
-        # Read the write constraints
-        if feature and feature.constraints:
-            if feature.constraints.min is not None:
-                self._attr_min_temp = feature.constraints.min
-            if feature.constraints.max is not None:
-                self._attr_max_temp = feature.constraints.max
-            if feature.constraints.step is not None:
-                self._attr_target_temperature_step = feature.constraints.step
+    @property
+    def max_temp(self) -> float:
+        """Return the maximum target temperature from current constraints."""
+        feat = self._get_feature(self._target_feature_name)
+        if feat and feat.constraints and feat.constraints.max is not None:
+            return feat.constraints.max
+        return super().max_temp
+
+    @property
+    def target_temperature_step(self) -> float | None:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Return the target temperature step from current constraints."""
+        feat = self._get_feature(self._target_feature_name)
+        if feat and feat.constraints and feat.constraints.step is not None:
+            return feat.constraints.step
+        return None
 
     def _get_device_family_mode_mapping(self) -> dict[str, str] | None:
         """Return the current device family's API-to-HA mode mapping.
@@ -194,19 +209,7 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
     @property
     def suggested_display_precision(self) -> int | None:
         """Return the suggested number of decimal places."""
-        step = getattr(self, "_attr_target_temperature_step", None)
-        return get_suggested_precision(step)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:  # pyright: ignore[reportIncompatibleVariableOverride]
-        """Return entity specific state attributes."""
-        attrs: dict[str, Any] = {}
-        # Use underlying attribute to avoid AttributeError if base class
-        # doesn't provide the property in all HA versions.
-        step = getattr(self, "_attr_target_temperature_step", None)
-        if step is not None:
-            attrs["target_temp_step"] = step
-        return attrs
+        return get_suggested_precision(self.target_temperature_step)
 
     # --- Properties ---
 
@@ -222,8 +225,7 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
     @property
     def native_target_temperature(self) -> float | None:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return the temperature we try to reach."""
-        # Return optimistic value if set
-        if hasattr(self, "_optimistic_temp") and self._optimistic_temp is not None:
+        if self._optimistic_temp is not None:
             return self._optimistic_temp
         feat = self._get_feature(self._target_feature_name)
         if feat is None:
@@ -234,8 +236,7 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
     @property
     def current_operation(self) -> str | None:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return current operation mode mapped to HA standard state."""
-        # Return optimistic mode if set
-        if hasattr(self, "_optimistic_mode") and self._optimistic_mode is not None:
+        if self._optimistic_mode is not None:
             return self._optimistic_mode
         feat = self._get_feature(FEATURE_MODE)
         if feat is None:
@@ -268,23 +269,49 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
     # --- Actions ---
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
+        """Set new target temperature and optional operation mode."""
         value = kwargs.get(ATTR_TEMPERATURE)
-        if value is None:
+        operation_mode = kwargs.get(ATTR_OPERATION_MODE)
+        if value is None and operation_mode is None:
             return
 
-        feat = self._get_feature(self._target_feature_name)
-        if not feat:
+        feat = (
+            self._get_feature(self._target_feature_name) if value is not None else None
+        )
+        if value is not None and not feat:
             raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
 
-        self._optimistic_temp = value
-        self.async_write_ha_state()
-        await self._async_write_feature(
-            feat.name,
-            value,
-            ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED,
-            self._clear_optimistic_temp,
-        )
+        if operation_mode is not None:
+            if not self._get_feature(FEATURE_MODE):
+                raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
+            if operation_mode not in self.operation_list:
+                raise service_validation_error(ExceptionTranslationKey.UNSUPPORTED_MODE)
+
+        mode_changed = False
+        if operation_mode is not None and operation_mode not in (
+            STATE_OFF,
+            self.current_operation,
+        ):
+            await self.async_set_operation_mode(operation_mode)
+            mode_changed = True
+
+        if value is not None and feat is not None:
+            aligned_value = align_value_to_constraints(value, feat.constraints)
+            self._optimistic_temp = aligned_value
+            self.async_write_ha_state()
+            await self._async_write_feature(
+                feat.name,
+                aligned_value,
+                ExceptionTranslationKey.TEMPERATURE_CHANGE_FAILED,
+                self._clear_optimistic_temp,
+            )
+
+        if (
+            operation_mode is not None
+            and not mode_changed
+            and operation_mode != self.current_operation
+        ):
+            await self.async_set_operation_mode(operation_mode)
 
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """Set new operation mode."""

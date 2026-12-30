@@ -360,3 +360,45 @@ async def test_select_translates_client_validation_error(mock_client) -> None:
 
     assert error.value.translation_key == "command_rejected"
     assert isinstance(error.value.__cause__, ValueError)
+
+
+@pytest.mark.asyncio
+async def test_select_updates_options_and_api_mapping_dynamically() -> None:
+    """Track option changes after refresh for both state reads and writes."""
+    # Arrange: Build a defined translated select from the battery control fixture.
+    device = (
+        await FixtureViClient(SELECT_FIXTURE).get_full_installation_status("99999")
+    )[0]
+    coordinator = MagicMock(data={"device": device})
+    coordinator.async_set_feature = AsyncMock(return_value=None)
+    entity = ViClimateSelect(
+        coordinator,
+        "device",
+        SELECT_FEATURE,
+        SelectEntityDescription(
+            key=SELECT_FEATURE,
+            translation_key="battery_control_mode",
+        ),
+    )
+    assert "new_control_mode" not in entity.options
+
+    # Act: Refresh the device with a newly advertised camelCase option as active.
+    base_feature = device.get_feature(SELECT_FEATURE)
+    assert base_feature is not None
+    updated_feature = dataclasses.replace(
+        base_feature,
+        value="newControlMode",
+        constraints=FeatureConstraints(options=("nothing", "newControlMode")),
+    )
+    coordinator.data = {
+        "device": dataclasses.replace(device, features=[updated_feature])
+    }
+
+    # Assert: New option is visible, recognized as current, and mapped back on write.
+    assert entity.options == ["nothing", "new_control_mode"]
+    assert entity.current_option == "new_control_mode"
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_select_option("new_control_mode")
+    coordinator.async_set_feature.assert_awaited_once_with(
+        "device", SELECT_FEATURE, "newControlMode"
+    )

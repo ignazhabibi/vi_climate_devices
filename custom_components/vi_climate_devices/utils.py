@@ -2,9 +2,10 @@
 
 import re
 from collections.abc import Sequence, Set
+from decimal import ROUND_HALF_UP, Decimal
 
 from homeassistant.helpers.typing import StateType
-from vi_api_client import Feature, FeatureValue, JsonValue
+from vi_api_client import Feature, FeatureConstraints, FeatureValue, JsonValue
 
 
 def beautify_name(name: str | None) -> str | None:
@@ -195,19 +196,46 @@ def is_feature_ignored(
     return False
 
 
+def align_value_to_constraints(
+    value: float, constraints: FeatureConstraints | None
+) -> float:
+    """Snap a numeric write value to the nearest valid step grid point.
+
+    Values converted from non-metric Home Assistant display units (for example
+    Fahrenheit to Celsius) or carrying floating-point noise can miss the API's
+    strict step check. Out-of-range values remain out of range so the client
+    still rejects them, while an in-range value that rounds past ``max`` steps
+    back onto the highest valid grid point.
+    """
+    if constraints is None or constraints.step is None or constraints.step <= 0:
+        return value
+
+    target = Decimal(str(value))
+    step = Decimal(str(constraints.step))
+    if not target.is_finite() or not step.is_finite():
+        return value
+
+    min_value = Decimal(str(constraints.min)) if constraints.min is not None else None
+    max_value = Decimal(str(constraints.max)) if constraints.max is not None else None
+    base = min_value if min_value is not None else Decimal(0)
+    steps = ((target - base) / step).to_integral_value(rounding=ROUND_HALF_UP)
+    aligned = base + steps * step
+
+    if max_value is not None and target <= max_value and aligned > max_value:
+        candidate = aligned - step
+        if min_value is None or candidate >= min_value:
+            aligned = candidate
+
+    return float(aligned)
+
+
 def get_suggested_precision(step: float | None) -> int | None:
     """Determine decimal precision for display based on step size."""
     if step is None:
         return None
 
-    # is_integer() returns True for floats that are whole numbers (e.g. 1.0, 2.0)
-    if step.is_integer():
+    exponent = Decimal(str(step)).normalize().as_tuple().exponent
+    if not isinstance(exponent, int):
         return 0
 
-    # Determine decimals based on float representation
-    # Use fixed-point formatting to avoid scientific notation (1e-04)
-    step_str = f"{step:f}".rstrip("0")
-    if "." in step_str:
-        return len(step_str.split(".")[1])
-
-    return 0
+    return max(0, -exponent)

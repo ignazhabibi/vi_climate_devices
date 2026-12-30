@@ -6,6 +6,8 @@ import re
 from dataclasses import replace
 
 from homeassistant.components.number import (
+    DEFAULT_MAX_VALUE,
+    DEFAULT_MIN_VALUE,
     NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
@@ -14,7 +16,7 @@ from homeassistant.components.number import (
 from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from vi_api_client import Device, Feature
+from vi_api_client import Device
 
 from . import ViClimateDevicesConfigEntry
 from .const import IGNORED_FEATURES, TESTED_DEVICES
@@ -30,6 +32,7 @@ from .exceptions import (
     home_assistant_error,
 )
 from .utils import (
+    align_value_to_constraints,
     beautify_name,
     get_feature_number_value,
     get_suggested_precision,
@@ -324,17 +327,34 @@ class ViClimateNumber(ViClimateFeatureEntity, NumberEntity):  # pyright: ignore[
         )
         self.entity_description = description
         self._optimistic_value: float | None = None
-        self._update_constraints(self.feature_data)
 
-    def _update_constraints(self, feature: Feature | None) -> None:
-        """Extract min/max/step from the feature constraints."""
-        if feature and feature.constraints:
-            if feature.constraints.min is not None:
-                self._attr_native_min_value = float(feature.constraints.min)
-            if feature.constraints.max is not None:
-                self._attr_native_max_value = float(feature.constraints.max)
-            if feature.constraints.step is not None:
-                self._attr_native_step = float(feature.constraints.step)
+    @property
+    def native_min_value(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Return the minimum value from current feature constraints."""
+        feat = self.feature_data
+        if feat and feat.constraints and feat.constraints.min is not None:
+            return float(feat.constraints.min)
+        if self.entity_description.native_min_value is not None:
+            return self.entity_description.native_min_value
+        return DEFAULT_MIN_VALUE
+
+    @property
+    def native_max_value(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Return the maximum value from current feature constraints."""
+        feat = self.feature_data
+        if feat and feat.constraints and feat.constraints.max is not None:
+            return float(feat.constraints.max)
+        if self.entity_description.native_max_value is not None:
+            return self.entity_description.native_max_value
+        return DEFAULT_MAX_VALUE
+
+    @property
+    def native_step(self) -> float | None:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Return the increment/decrement step from current feature constraints."""
+        feat = self.feature_data
+        if feat and feat.constraints and feat.constraints.step is not None:
+            return float(feat.constraints.step)
+        return self.entity_description.native_step
 
     @property
     def extra_state_attributes(self) -> dict[str, str]:  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -346,7 +366,7 @@ class ViClimateNumber(ViClimateFeatureEntity, NumberEntity):  # pyright: ignore[
     @property
     def suggested_display_precision(self) -> int | None:
         """Return the suggested number of decimal places."""
-        return get_suggested_precision(self._attr_native_step)
+        return get_suggested_precision(self.native_step)
 
     @property
     def native_value(self) -> float | None:  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -372,17 +392,13 @@ class ViClimateNumber(ViClimateFeatureEntity, NumberEntity):  # pyright: ignore[
         if not feat:
             raise home_assistant_error(ExceptionTranslationKey.FEATURE_UNAVAILABLE)
 
-        self._optimistic_value = value
+        aligned_value = align_value_to_constraints(value, feat.constraints)
+        self._optimistic_value = aligned_value
         self.async_write_ha_state()
-
-        # Round value based on step to avoid floating point precision issues.
-        precision = get_suggested_precision(self._attr_native_step)
-        if precision is not None:
-            value = round(value, precision)
 
         await self._async_write_feature(
             feat.name,
-            value,
+            aligned_value,
             ExceptionTranslationKey.NUMBER_CHANGE_FAILED,
             self._clear_optimistic_value,
         )
