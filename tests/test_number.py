@@ -6,10 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.components.number import NumberEntityDescription
 from homeassistant.components.number.const import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -69,7 +67,7 @@ async def test_read_only_known_number_is_exposed_as_sensor(
         # Act: Try to set the missing Number entity.
         await hass.services.async_call(
             "number",
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {"entity_id": number_entity_id, "value": 6.0},
             blocking=True,
         )
@@ -135,9 +133,9 @@ async def test_number_creation_and_services(hass: HomeAssistant, mock_client):
         slope = hass.states.get("number.e3_vitocal_16_heating_curve_slope")
         assert slope is not None
         assert slope.state == "0.6"
-        assert slope.attributes[ATTR_MIN] == 0.2
-        assert slope.attributes[ATTR_MAX] == 3.5
-        assert slope.attributes[ATTR_STEP] == 0.1
+        assert slope.attributes[NumberEntityCapabilityAttribute.MIN] == 0.2
+        assert slope.attributes[NumberEntityCapabilityAttribute.MAX] == 3.5
+        assert slope.attributes[NumberEntityCapabilityAttribute.STEP] == 0.1
 
         # Verify precision on entity
         component = hass.data.get("number")
@@ -156,7 +154,7 @@ async def test_number_creation_and_services(hass: HomeAssistant, mock_client):
         # Act: Set slope to 1.6.
         await hass.services.async_call(
             "number",
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
                 "entity_id": "number.e3_vitocal_16_heating_curve_slope",
                 "value": 1.6,
@@ -182,8 +180,8 @@ async def test_number_creation_and_services(hass: HomeAssistant, mock_client):
         dhw_temp = hass.states.get("number.e3_vitocal_16_dhw_target_temperature")
         assert dhw_temp is not None
         assert float(dhw_temp.state) == 55.0
-        assert dhw_temp.attributes[ATTR_MIN] == 10.0
-        assert dhw_temp.attributes[ATTR_MAX] == 60.0
+        assert dhw_temp.attributes[NumberEntityCapabilityAttribute.MIN] == 10.0
+        assert dhw_temp.attributes[NumberEntityCapabilityAttribute.MAX] == 60.0
 
         # Reset Mock.
         mock_client.set_feature.reset_mock()
@@ -191,7 +189,7 @@ async def test_number_creation_and_services(hass: HomeAssistant, mock_client):
         # Act: Set DHW Temp to 45.0.
         await hass.services.async_call(
             "number",
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {"entity_id": "number.e3_vitocal_16_dhw_target_temperature", "value": 45.0},
             blocking=True,
         )
@@ -309,7 +307,7 @@ async def test_number_error_handling(hass: HomeAssistant, mock_client):
         with pytest.raises(HomeAssistantError) as error:
             await hass.services.async_call(
                 "number",
-                SERVICE_SET_VALUE,
+                NumberService.SET_VALUE,
                 {"entity_id": entity_id, "value": 2.0},
                 blocking=True,
             )
@@ -374,7 +372,7 @@ async def test_number_api_rejection(hass: HomeAssistant, mock_client):
         with pytest.raises(ServiceValidationError) as error:
             await hass.services.async_call(
                 "number",
-                SERVICE_SET_VALUE,
+                NumberService.SET_VALUE,
                 {"entity_id": entity_id, "value": 2.0},
                 blocking=True,
             )
@@ -467,7 +465,7 @@ async def test_number_floating_point_precision(hass: HomeAssistant, mock_client)
         # Expected API call: 0.7 (rounded to 1 decimal place).
         await hass.services.async_call(
             "number",
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
                 "entity_id": "number.e3_vitocal_16_heating_curve_slope",
                 "value": 0.7000000000000001,
@@ -487,7 +485,7 @@ async def test_number_floating_point_precision(hass: HomeAssistant, mock_client)
 
         await hass.services.async_call(
             "number",
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
                 "entity_id": "number.e3_vitocal_16_dhw_target_temperature",
                 "value": 45.00000000001,
@@ -664,9 +662,9 @@ async def test_dhw_hygiene_temperature_is_a_defined_number(hass: HomeAssistant):
     assert state is not None
     assert state.state == "60"
     assert state.attributes["friendly_name"] == "E3_Vitocal_17 DHW Hygiene Temperature"
-    assert state.attributes[ATTR_MIN] == 10
-    assert state.attributes[ATTR_MAX] == 85
-    assert state.attributes[ATTR_STEP] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 10
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 85
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

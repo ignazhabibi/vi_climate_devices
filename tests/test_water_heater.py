@@ -6,16 +6,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.water_heater import (
-    ATTR_OPERATION_MODE,
-    # TODO(HA 2026.10): Import the marked names from
-    # homeassistant.components.water_heater.const and drop the pyright ignores.
-    SERVICE_SET_OPERATION_MODE,  # pyright: ignore[reportPrivateImportUsage]
-    SERVICE_SET_TEMPERATURE,  # pyright: ignore[reportPrivateImportUsage]
     STATE_ECO,
     STATE_GAS,
     STATE_HEAT_PUMP,
     STATE_PERFORMANCE,
+    # TODO(HA 2026.10): Import WaterHeaterEntityFeature from
+    # homeassistant.components.water_heater.const and drop the pyright ignore.
     WaterHeaterEntityFeature,  # pyright: ignore[reportPrivateImportUsage]
+    WaterHeaterService,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
@@ -383,7 +382,7 @@ async def test_water_heater_creation_and_services(hass: HomeAssistant, mock_clie
         # Act: Set Temperature to 45.0.
         await hass.services.async_call(
             "water_heater",
-            SERVICE_SET_TEMPERATURE,
+            WaterHeaterService.SET_TEMPERATURE,
             {"entity_id": entity_id, "temperature": 45.0},
             blocking=True,
         )
@@ -409,7 +408,7 @@ async def test_water_heater_creation_and_services(hass: HomeAssistant, mock_clie
         # Fixture has "efficientWithMinComfort" available, so it should use that.
         await hass.services.async_call(
             "water_heater",
-            SERVICE_SET_OPERATION_MODE,
+            WaterHeaterService.SET_OPERATION_MODE,
             {"entity_id": entity_id, "operation_mode": STATE_PERFORMANCE},
             blocking=True,
         )
@@ -537,7 +536,7 @@ async def test_water_heater_error_handling(hass: HomeAssistant, mock_client):
         with pytest.raises(HomeAssistantError) as error:
             await hass.services.async_call(
                 "water_heater",
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.SET_TEMPERATURE,
                 {"entity_id": entity_id, "temperature": 40.0},
                 blocking=True,
             )
@@ -591,7 +590,7 @@ async def test_water_heater_api_rejection(hass: HomeAssistant, mock_client):
         with pytest.raises(ServiceValidationError) as error:
             await hass.services.async_call(
                 "water_heater",
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.SET_TEMPERATURE,
                 {"entity_id": entity_id, "temperature": 40.0},
                 blocking=True,
             )
@@ -868,7 +867,7 @@ async def test_water_heater_snaps_fahrenheit_temperature_to_step(
         # Act: Set 130 °F (54.444... °C) against a 1 °C step constraint.
         await hass.services.async_call(
             "water_heater",
-            SERVICE_SET_TEMPERATURE,
+            WaterHeaterService.SET_TEMPERATURE,
             {
                 "entity_id": "water_heater.e3_vitocal_16_dhw_water_heater",
                 "temperature": 130,
@@ -905,7 +904,7 @@ async def test_water_heater_set_temperature_handles_operation_mode(
     with patch.object(entity, "async_write_ha_state"):
         await entity.async_set_temperature(
             temperature=50.0,
-            **{ATTR_OPERATION_MODE: STATE_PERFORMANCE},
+            **{WaterHeaterServiceArgument.OPERATION_MODE: STATE_PERFORMANCE},
         )
 
     # Assert: Mode switches first, then temperature is written.
@@ -922,7 +921,7 @@ async def test_water_heater_set_temperature_handles_operation_mode(
     with patch.object(entity, "async_write_ha_state"):
         await entity.async_set_temperature(
             temperature=45.0,
-            **{ATTR_OPERATION_MODE: STATE_OFF},
+            **{WaterHeaterServiceArgument.OPERATION_MODE: STATE_OFF},
         )
     assert [
         (call.args[1], call.args[2])
@@ -937,7 +936,7 @@ async def test_water_heater_set_temperature_handles_operation_mode(
     with patch.object(entity, "async_write_ha_state"):
         await entity.async_set_temperature(
             temperature=48.0,
-            **{ATTR_OPERATION_MODE: STATE_ECO},
+            **{WaterHeaterServiceArgument.OPERATION_MODE: STATE_ECO},
         )
     assert [
         (call.args[1], call.args[2])
@@ -952,7 +951,7 @@ async def test_water_heater_set_temperature_handles_operation_mode(
     ):
         await entity.async_set_temperature(
             temperature=48.0,
-            **{ATTR_OPERATION_MODE: "invalid_mode"},
+            **{WaterHeaterServiceArgument.OPERATION_MODE: "invalid_mode"},
         )
     assert invalid_error.value.translation_key == "unsupported_mode"
     coordinator.async_set_feature.assert_not_awaited()
@@ -972,7 +971,7 @@ async def test_water_heater_set_temperature_handles_operation_mode(
     ):
         await entity.async_set_temperature(
             temperature=48.0,
-            **{ATTR_OPERATION_MODE: STATE_PERFORMANCE},
+            **{WaterHeaterServiceArgument.OPERATION_MODE: STATE_PERFORMANCE},
         )
     assert unavailable_error.value.translation_key == "feature_unavailable"
     coordinator.async_set_feature.assert_not_awaited()

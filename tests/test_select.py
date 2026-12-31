@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.select import (
-    SERVICE_SELECT_OPTION,
     SelectEntityDescription,
+    SelectService,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -140,7 +140,7 @@ async def test_select_creation_and_services(hass: HomeAssistant):
     # Act: Select another option.
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {"entity_id": SELECT_ENTITY, "option": "power_control_mode"},
         blocking=True,
     )
@@ -167,7 +167,7 @@ async def test_select_error_handling(hass: HomeAssistant):
     with pytest.raises(HomeAssistantError) as error:
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {"entity_id": SELECT_ENTITY, "option": "power_control_mode"},
             blocking=True,
         )
@@ -197,7 +197,7 @@ async def test_select_api_rejection(hass: HomeAssistant):
     with pytest.raises(ServiceValidationError) as error:
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {"entity_id": SELECT_ENTITY, "option": "power_control_mode"},
             blocking=True,
         )

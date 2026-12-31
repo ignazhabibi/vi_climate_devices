@@ -8,13 +8,13 @@ from typing import Any
 # TODO(HA 2026.10): Import WaterHeaterEntityFeature from
 # homeassistant.components.water_heater.const and drop the pyright ignore.
 from homeassistant.components.water_heater import (
-    ATTR_OPERATION_MODE,
     STATE_ECO,
     STATE_GAS,
     STATE_HEAT_PUMP,
     STATE_PERFORMANCE,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,  # pyright: ignore[reportPrivateImportUsage]
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant
@@ -271,7 +271,7 @@ class ViClimateWaterHeater(ViClimateEntity, WaterHeaterEntity):  # pyright: igno
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature and optional operation mode."""
         value = kwargs.get(ATTR_TEMPERATURE)
-        operation_mode = kwargs.get(ATTR_OPERATION_MODE)
+        operation_mode = kwargs.get(WaterHeaterServiceArgument.OPERATION_MODE)
         if value is None and operation_mode is None:
             return
 

@@ -8,10 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.components.climate.const import (
     PRESET_COMFORT,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
     ClimateEntityFeature,
+    ClimateService,
     HVACAction,
     HVACMode,
 )
@@ -350,7 +348,7 @@ async def test_climate_creation_and_services(  # noqa: PLR0915
         # Act: Set temperature to 22.0 and turn the circuit off in one service call.
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
                 "entity_id": entity_id,
                 "temperature": 22.0,
@@ -380,7 +378,7 @@ async def test_climate_creation_and_services(  # noqa: PLR0915
         # Act: Set HVAC mode to HVACMode.HEAT.
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
+            ClimateService.SET_HVAC_MODE,
             {"entity_id": entity_id, "hvac_mode": HVACMode.HEAT},
             blocking=True,
         )
@@ -416,7 +414,7 @@ async def test_climate_creation_and_services(  # noqa: PLR0915
         ):
             await hass.services.async_call(
                 "climate",
-                SERVICE_SET_PRESET_MODE,
+                ClimateService.SET_PRESET_MODE,
                 {"entity_id": entity_id, "preset_mode": PRESET_COMFORT},
                 blocking=True,
             )
@@ -474,7 +472,7 @@ async def test_climate_rejects_target_temperature_in_standby(
         ):
             await hass.services.async_call(
                 "climate",
-                SERVICE_SET_TEMPERATURE,
+                ClimateService.SET_TEMPERATURE,
                 {"entity_id": state.entity_id, "temperature": 20.0},
                 blocking=True,
             )
@@ -714,7 +712,7 @@ async def test_climate_error_handling_and_rollback(
         with pytest.raises(HomeAssistantError) as error:
             await hass.services.async_call(
                 "climate",
-                SERVICE_SET_TEMPERATURE,
+                ClimateService.SET_TEMPERATURE,
                 {"entity_id": entity_id, "temperature": 25.0},
                 blocking=True,
             )
@@ -1489,7 +1487,7 @@ async def test_climate_snaps_fahrenheit_temperature_to_device_step(
         # Act: Set 70 °F (21.111... °C) against a 1 °C step constraint.
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
                 "entity_id": "climate.e3_vitocal_16_heating_circuit",
                 "temperature": 70,
