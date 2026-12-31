@@ -429,6 +429,11 @@ CI additionally validates the integration with Home Assistant's `hassfest`
 and the Marketplace validation action (`hacs/action`). Both run only on
 GitHub and fail the workflow on any finding.
 
+A separate, non-blocking scheduled workflow (`.github/workflows/ha-beta.yml`)
+runs `scripts/quality_check.py` against the newest published
+`pytest-homeassistant` pre-release whenever a Home Assistant beta newer than
+the pinned stable version is available on PyPI.
+
 For Python and test standards, read [CONTRIBUTING.md](CONTRIBUTING.md).
 Automated coding agents must also follow [AGENTS.md](AGENTS.md).
 

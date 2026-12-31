@@ -5,13 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.fan.const import (
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
@@ -96,15 +94,15 @@ async def test_fan_reports_mode_and_level(hass: HomeAssistant) -> None:
     state = hass.states.get(VITOAIR_FAN)
     assert state is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == [
         "permanent",
         "ventilation",
         "sensor_override",
         "sensor_driven",
     ]
-    assert state.attributes[ATTR_PRESET_MODE] == "sensor_override"
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == 25
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "sensor_override"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == 25
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
         FanEntityFeature.PRESET_MODE | FanEntityFeature.SET_SPEED
     )
@@ -119,7 +117,9 @@ async def test_fan_sets_level_in_permanent_mode(hass: HomeAssistant) -> None:
 
     # Act: Set the speed to the third of four levels.
     await _call(
-        hass, SERVICE_SET_PERCENTAGE, {"entity_id": VITOAIR_FAN, ATTR_PERCENTAGE: 75}
+        hass,
+        FanService.SET_PERCENTAGE,
+        {"entity_id": VITOAIR_FAN, FanServiceArgument.PERCENTAGE: 75},
     )
 
     # Assert: The permanent mode is written before the level command.
@@ -144,8 +144,8 @@ async def test_fan_sets_preset_mode(hass: HomeAssistant) -> None:
     # Act: Select the schedule preset.
     await _call(
         hass,
-        SERVICE_SET_PRESET_MODE,
-        {"entity_id": VITOAIR_FAN, ATTR_PRESET_MODE: "sensor_driven"},
+        FanService.SET_PRESET_MODE,
+        {"entity_id": VITOAIR_FAN, FanServiceArgument.PRESET_MODE: "sensor_driven"},
     )
 
     # Assert: The camelCase API mode is written.
@@ -162,12 +162,14 @@ async def test_fan_switches_with_the_standby_quick_mode(hass: HomeAssistant) -> 
     state = hass.states.get(VITOPURE_FAN)
     assert state is not None
     assert state.state == "off"
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
     # Act: Turn the fan on, then off through a zero speed.
     await _call(hass, SERVICE_TURN_ON, {"entity_id": VITOPURE_FAN})
     await _call(
-        hass, SERVICE_SET_PERCENTAGE, {"entity_id": VITOPURE_FAN, ATTR_PERCENTAGE: 0}
+        hass,
+        FanService.SET_PERCENTAGE,
+        {"entity_id": VITOPURE_FAN, FanServiceArgument.PERCENTAGE: 0},
     )
 
     # Assert: The standby quick mode is written both ways.
@@ -186,7 +188,10 @@ async def test_fan_switches_with_the_standby_mode(hass: HomeAssistant) -> None:
     await _setup_integration(hass, client)
     state = hass.states.get(VITOVENT_FAN)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODES] == ["standard", "ventilation"]
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == [
+        "standard",
+        "ventilation",
+    ]
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
         FanEntityFeature.PRESET_MODE
         | FanEntityFeature.TURN_ON
@@ -282,8 +287,8 @@ async def test_fan_translates_a_rejected_level_command(hass: HomeAssistant) -> N
     with pytest.raises(ServiceValidationError) as error:
         await _call(
             hass,
-            SERVICE_SET_PERCENTAGE,
-            {"entity_id": VITOAIR_FAN, ATTR_PERCENTAGE: 25},
+            FanService.SET_PERCENTAGE,
+            {"entity_id": VITOAIR_FAN, FanServiceArgument.PERCENTAGE: 25},
         )
     assert error.value.translation_key == "command_rejected"
 
@@ -327,7 +332,7 @@ async def test_fan_turn_on_validates_arguments_before_writing(
         await _call(
             hass,
             SERVICE_TURN_ON,
-            {"entity_id": VITOVENT_FAN, ATTR_PERCENTAGE: 50},
+            {"entity_id": VITOVENT_FAN, FanServiceArgument.PERCENTAGE: 50},
         )
     assert error.value.translation_key == "unsupported_mode"
     vitovent_write.assert_not_awaited()
@@ -373,8 +378,8 @@ async def test_fan_exits_standby_quick_mode_on_speed_and_skips_redundant_turn_on
     # Act: Set percentage directly from standby.
     await _call(
         hass,
-        SERVICE_SET_PERCENTAGE,
-        {"entity_id": VITOPURE_FAN, ATTR_PERCENTAGE: 75},
+        FanService.SET_PERCENTAGE,
+        {"entity_id": VITOPURE_FAN, FanServiceArgument.PERCENTAGE: 75},
     )
 
     # Assert: Standby is cleared, mode switches to permanent, level command runs.
@@ -409,7 +414,7 @@ async def test_fan_exits_standby_quick_mode_on_preset_and_handles_zero_turn_on(
     await _call(
         hass,
         SERVICE_TURN_ON,
-        {"entity_id": VITOPURE_FAN, ATTR_PERCENTAGE: 0},
+        {"entity_id": VITOPURE_FAN, FanServiceArgument.PERCENTAGE: 0},
     )
     assert [
         (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
@@ -421,8 +426,8 @@ async def test_fan_exits_standby_quick_mode_on_preset_and_handles_zero_turn_on(
     set_feature.reset_mock()
     await _call(
         hass,
-        SERVICE_SET_PRESET_MODE,
-        {"entity_id": VITOPURE_FAN, ATTR_PRESET_MODE: "ventilation"},
+        FanService.SET_PRESET_MODE,
+        {"entity_id": VITOPURE_FAN, FanServiceArgument.PRESET_MODE: "ventilation"},
     )
     assert [
         (call.args[1].name, call.args[2]) for call in set_feature.call_args_list
@@ -518,8 +523,8 @@ async def test_fan_standby_quick_mode_handles_preset_and_percentage_combinations
             SERVICE_TURN_ON,
             {
                 "entity_id": VITOPURE_FAN,
-                ATTR_PRESET_MODE: "ventilation",
-                ATTR_PERCENTAGE: 75,
+                FanServiceArgument.PRESET_MODE: "ventilation",
+                FanServiceArgument.PERCENTAGE: 75,
             },
         )
     assert conflict_error.value.translation_key == "unsupported_mode"
@@ -529,8 +534,8 @@ async def test_fan_standby_quick_mode_handles_preset_and_percentage_combinations
             SERVICE_TURN_ON,
             {
                 "entity_id": VITOPURE_FAN,
-                ATTR_PRESET_MODE: "ventilation",
-                ATTR_PERCENTAGE: 0,
+                FanServiceArgument.PRESET_MODE: "ventilation",
+                FanServiceArgument.PERCENTAGE: 0,
             },
         )
     assert zero_error.value.translation_key == "unsupported_mode"
@@ -543,8 +548,8 @@ async def test_fan_standby_quick_mode_handles_preset_and_percentage_combinations
         SERVICE_TURN_ON,
         {
             "entity_id": VITOPURE_FAN,
-            ATTR_PRESET_MODE: "permanent",
-            ATTR_PERCENTAGE: 75,
+            FanServiceArgument.PRESET_MODE: "permanent",
+            FanServiceArgument.PERCENTAGE: 75,
         },
     )
     assert [

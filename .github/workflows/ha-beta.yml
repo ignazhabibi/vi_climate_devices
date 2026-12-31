@@ -1,0 +1,99 @@
+name: Home Assistant Beta Check
+
+env:
+  PYTHON_VERSION: "3.14"
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ha-beta
+  cancel-in-progress: true
+
+jobs:
+  ha-beta-check:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: "pip"
+    - name: Resolve latest Home Assistant beta
+      id: resolve
+      run: |
+        python -m pip install --quiet packaging
+        python - <<'PY'
+        import json
+        import os
+        import tomllib
+        import urllib.request
+        from pathlib import Path
+
+        from packaging.requirements import Requirement
+        from packaging.version import InvalidVersion, Version
+
+        pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+        dev_deps = pyproject["project"]["optional-dependencies"]["dev"]
+        pinned: Version | None = None
+        for dep in dev_deps:
+            req = Requirement(dep)
+            if req.name == "pytest-homeassistant":
+                spec = next(iter(req.specifier))
+                pinned = Version(spec.version)
+                break
+        if pinned is None:
+            raise SystemExit("pytest-homeassistant pin not found in pyproject.toml")
+
+        with urllib.request.urlopen(
+            "https://pypi.org/pypi/pytest-homeassistant/json", timeout=30
+        ) as response:
+            releases = json.load(response)["releases"]
+
+        versions: list[Version] = []
+        for raw_version, files in releases.items():
+            if not files or all(file.get("yanked") for file in files):
+                continue
+            try:
+                versions.append(Version(raw_version))
+            except InvalidVersion:
+                continue
+
+        latest = max(versions)
+        should_run = latest.is_prerelease and latest > pinned
+
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"should_run={'true' if should_run else 'false'}\n")
+            output.write(f"pinned_version={pinned}\n")
+            output.write(f"beta_version={latest}\n")
+
+        summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+        if should_run:
+            summary.write_text(
+                f"Testing against `pytest-homeassistant=={latest}` "
+                f"(pinned stable: `{pinned}`).\n",
+                encoding="utf-8",
+            )
+        else:
+            summary.write_text(
+                f"No Home Assistant beta newer than pinned `{pinned}` is "
+                f"published on PyPI (latest: `{latest}`). Skipping run.\n",
+                encoding="utf-8",
+            )
+        PY
+    - name: Install
+      if: steps.resolve.outputs.should_run == 'true'
+      env:
+        BETA_VERSION: ${{ steps.resolve.outputs.beta_version }}
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install '.[dev]'
+        python -m pip install --upgrade "pytest-homeassistant==${BETA_VERSION}"
+    - name: Quality check
+      if: steps.resolve.outputs.should_run == 'true'
+      run: python scripts/quality_check.py
